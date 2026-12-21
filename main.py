@@ -1,4 +1,4 @@
-"""Render a sleep-friendly ambient video from config.yaml."""
+"""Rara After Hours: render a sleep-friendly ambient video from config.yaml."""
 
 from ambient_studio.cli import main
 

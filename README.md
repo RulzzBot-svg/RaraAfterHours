@@ -1,6 +1,6 @@
-# Ambient Studio
+# Rara After Hours
 
-Local command-line tool that turns one 16:9 scene and optional ambient stems into a long, sleep-friendly MP4 for YouTube.
+Local command-line tool for the Rara After Hours channel. It turns one 16:9 scene and optional ambient stems into a long, sleep-friendly MP4 for YouTube.
 
 Python reads a single config file and hands the heavy work to FFmpeg. A full render stays in FFmpeg, so a 3-hour or 8-hour file does not get built frame by frame in Python.
 

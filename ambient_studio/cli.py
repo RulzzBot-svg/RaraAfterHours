@@ -14,7 +14,7 @@ from ambient_studio.samples import ensure_samples, project_root_from
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Render a long, sleep-friendly ambient MP4 from a config file.",
+        description="Rara After Hours: render a long, sleep-friendly ambient MP4 from a config file.",
     )
     parser.add_argument("--config", default="config.yaml", help="YAML or JSON config file")
     parser.add_argument("--batch", metavar="FOLDER", help="Render every config in a folder")
