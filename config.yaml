@@ -1,0 +1,63 @@
+# Cozy rain video. Paths are relative to this file.
+# Swap the scene, stems, volumes, and duration here. No code changes needed.
+
+title: cozy-rain
+output: output/cozy-rain.mp4
+
+# Full renders are meant to run from 1h to 8h. Use --test for a 15s preview.
+duration: 3h
+
+video:
+  scene: assets/scenes/cozy-window.png
+  width: 1920
+  height: 1080
+  fps: 30
+  fade_in: 4
+  fade_out: 8
+  motion:
+    enabled: true
+    # Slow push-in. 1.0 is a locked frame. Keep this close to 1.0 for sleep.
+    zoom: 1.06
+    # How far the frame drifts, as a fraction of the spare margin. Stay at or under 0.85.
+    drift: 0.45
+    cycle_seconds: 110
+    # Gentle brightness sway. 0 turns lighting breath off.
+    light_breathing: 0.012
+    vignette: true
+  rain_overlay:
+    enabled: true
+    # Leave empty to generate a seamless looping rain layer on first render.
+    path: ""
+    opacity: 0.26
+
+audio:
+  sample_rate: 48000
+  bitrate: 192k
+  # Seconds of crossfade used to hide the loop point on each stem.
+  crossfade: 3.0
+  fade_in: 6
+  fade_out: 12
+  warmth:
+    enabled: true
+    highpass_hz: 40
+    lowpass_hz: 9000
+  layers:
+    - name: rain
+      path: assets/audio/rain.wav
+      volume: 0.82
+      loop: true
+    - name: thunder
+      path: assets/audio/thunder.wav
+      volume: 0.32
+      loop: true
+    - name: music
+      path: assets/audio/ambient-pad.wav
+      volume: 0.18
+      loop: true
+      optional: true
+
+encode:
+  # veryfast keeps multi-hour exports practical. Use medium for a smaller file.
+  preset: veryfast
+  crf: 20
+  faststart: true

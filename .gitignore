@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+.cache/
+output/*
+!output/.gitkeep
+
+assets/overlays/*
+!assets/overlays/.gitkeep

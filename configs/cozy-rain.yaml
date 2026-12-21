@@ -1,0 +1,55 @@
+# Same cozy rain preset, kept in configs/ so --batch configs has a folder to scan.
+# Copy this file, point scene/audio at new assets, and give it a unique output path.
+
+title: cozy-rain-batch
+output: ../output/cozy-rain-batch.mp4
+duration: 3h
+
+video:
+  scene: ../assets/scenes/cozy-window.png
+  width: 1920
+  height: 1080
+  fps: 30
+  fade_in: 4
+  fade_out: 8
+  motion:
+    enabled: true
+    zoom: 1.06
+    drift: 0.45
+    cycle_seconds: 110
+    light_breathing: 0.012
+    vignette: true
+  rain_overlay:
+    enabled: true
+    path: ""
+    opacity: 0.26
+
+audio:
+  sample_rate: 48000
+  bitrate: 192k
+  crossfade: 3.0
+  fade_in: 6
+  fade_out: 12
+  warmth:
+    enabled: true
+    highpass_hz: 40
+    lowpass_hz: 9000
+  layers:
+    - name: rain
+      path: ../assets/audio/rain.wav
+      volume: 0.82
+      loop: true
+    - name: thunder
+      path: ../assets/audio/thunder.wav
+      volume: 0.32
+      loop: true
+    - name: music
+      path: ../assets/audio/ambient-pad.wav
+      volume: 0.18
+      loop: true
+      optional: true
+
+encode:
+  preset: veryfast
+  crf: 20
+  faststart: true
