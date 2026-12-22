@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,13 +14,33 @@ class FFmpegError(RuntimeError):
 
 
 def find_ffmpeg() -> tuple[str, str]:
-    ffmpeg = shutil.which("ffmpeg")
-    ffprobe = shutil.which("ffprobe")
+    ffmpeg = shutil.which("ffmpeg") or _windows_tool("ffmpeg.exe")
+    ffprobe = shutil.which("ffprobe") or _windows_tool("ffprobe.exe")
     if not ffmpeg or not ffprobe:
         raise FFmpegError(
             "FFmpeg was not found on PATH. Install FFmpeg, then confirm with: ffmpeg -version"
         )
     return ffmpeg, ffprobe
+
+
+def _windows_tool(name: str) -> str | None:
+    """Find FFmpeg when a scheduled task or old terminal has a stale PATH."""
+    if os.name != "nt":
+        return None
+    local = os.environ.get("LOCALAPPDATA", "")
+    program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+    candidates = [
+        Path(program_files) / "WinGet" / "Links" / name,
+        Path(local) / "Microsoft" / "WinGet" / "Links" / name,
+        Path(program_files) / "ffmpeg" / "bin" / name,
+    ]
+    winget_packages = Path(local) / "Microsoft" / "WinGet" / "Packages"
+    if winget_packages.is_dir():
+        candidates.extend(winget_packages.glob(f"Gyan.FFmpeg*/**/bin/{name}"))
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return None
 
 
 def run(command: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:

@@ -1,0 +1,186 @@
+"""Make one video from a Gemini scene and Freesound CC0 audio, then optionally upload it."""
+
+from __future__ import annotations
+
+import json
+import random
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+from ambient_studio.config import load_config, parse_duration
+from ambient_studio.envfile import load_env
+from ambient_studio.freesound import FreesoundError, choose_sound, download_wav
+from ambient_studio.gemini_images import generate_scene
+from ambient_studio.render import render_config
+from ambient_studio.samples import project_root_from
+from ambient_studio.youtube_upload import upload_video
+
+
+def run_auto(
+    root: Path,
+    *,
+    test: bool = False,
+    upload: bool = False,
+    count: int = 1,
+    verbose: bool = False,
+) -> list[Path]:
+    root = root.resolve()
+    load_env(root)
+    settings = _load_automation(root / "automation.yaml")
+    if count < 1:
+        raise ValueError("--count must be at least 1")
+    if test and upload:
+        raise ValueError("Preview renders stay local. Run --auto --upload without --test.")
+
+    outputs: list[Path] = []
+    for index in range(count):
+        print(f"\n== automated video {index + 1} of {count} ==")
+        outputs.append(
+            _run_one(root, settings, test=test, upload=upload, verbose=verbose)
+        )
+    return outputs
+
+
+def _run_one(root: Path, settings: dict, *, test: bool, upload: bool, verbose: bool) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    run_dir = root / "runs" / stamp
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    prompt = random.choice(settings["gemini"]["prompts"])
+    scene_label = _scene_label(prompt)
+    print("Generating scene with Gemini...")
+    scene_path = generate_scene(
+        prompt,
+        run_dir / "scene.png",
+        model=settings["gemini"]["model"],
+        aspect_ratio=settings["gemini"]["aspect_ratio"],
+        image_size=settings["gemini"]["image_size"],
+    )
+
+    freesound = settings["freesound"]
+    print("Searching Freesound for Creative Commons 0 rain...")
+    rain = choose_sound(
+        freesound["rain_query"],
+        min_duration=float(freesound["min_duration"]),
+        max_duration=float(freesound["max_duration"]),
+        license_name=freesound["license"],
+    )
+    rain_path = download_wav(rain, run_dir / "rain.wav")
+    credits = [rain.credit_line()]
+
+    thunder_path = None
+    try:
+        print("Searching Freesound for Creative Commons 0 thunder...")
+        thunder = choose_sound(
+            freesound["thunder_query"],
+            min_duration=float(freesound["min_duration"]),
+            max_duration=float(freesound["max_duration"]),
+            license_name=freesound["license"],
+        )
+        thunder_path = download_wav(thunder, run_dir / "thunder.wav")
+        credits.append(thunder.credit_line())
+    except FreesoundError as exc:
+        print(f"Thunder skipped: {exc}")
+
+    config_path = _write_run_config(
+        root,
+        run_dir,
+        settings,
+        scene_path=scene_path,
+        rain_path=rain_path,
+        thunder_path=thunder_path,
+        rain_volume=float(freesound["rain_volume"]),
+        thunder_volume=float(freesound["thunder_volume"]),
+    )
+    (run_dir / "credits.json").write_text(
+        json.dumps({"scene": scene_label, "prompt": prompt, "credits": credits}, indent=2),
+        encoding="utf-8",
+    )
+
+    config = load_config(config_path)
+    video = render_config(config, test=test, verbose=verbose)
+    if upload:
+        youtube = settings["youtube"]
+        title = youtube["title"].format(scene=scene_label)
+        description = youtube["description"].format(scene=scene_label, credits="\n".join(credits))
+        url = upload_video(
+            root,
+            video,
+            title=title,
+            description=description,
+            tags=list(youtube["tags"]),
+            category_id=str(settings["category_id"]),
+            privacy=str(settings["privacy"]),
+            made_for_kids=bool(settings["made_for_kids"]),
+        )
+        print(f"Uploaded: {url}")
+    return video
+
+
+def _write_run_config(
+    root: Path,
+    run_dir: Path,
+    settings: dict,
+    *,
+    scene_path: Path,
+    rain_path: Path,
+    thunder_path: Path | None,
+    rain_volume: float,
+    thunder_volume: float,
+) -> Path:
+    base = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8"))
+    base["title"] = run_dir.name
+    base["duration"] = settings["duration"]
+    base["output"] = str((run_dir / "video.mp4").resolve())
+    base["video"]["scene"] = str(scene_path.resolve())
+    layers = [
+        {
+            "name": "rain",
+            "path": str(rain_path.resolve()),
+            "volume": rain_volume,
+            "loop": True,
+        }
+    ]
+    if thunder_path is not None:
+        layers.append(
+            {
+                "name": "thunder",
+                "path": str(thunder_path.resolve()),
+                "volume": thunder_volume,
+                "loop": True,
+            }
+        )
+    base["audio"]["layers"] = layers
+    config_path = run_dir / "config.yaml"
+    config_path.write_text(yaml.safe_dump(base, sort_keys=False), encoding="utf-8")
+    return config_path
+
+
+def _load_automation(path: Path) -> dict:
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing {path}")
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("automation.yaml must contain a mapping")
+    parse_duration(data.get("duration", "3h"))
+    prompts = ((data.get("gemini") or {}).get("prompts")) or []
+    if not prompts:
+        raise ValueError("automation.yaml needs at least one gemini prompt")
+    privacy = str(data.get("privacy") or "private")
+    if privacy not in {"private", "unlisted", "public"}:
+        raise ValueError("automation.yaml privacy must be private, unlisted, or public")
+    data["privacy"] = privacy
+    data.setdefault("category_id", "10")
+    data.setdefault("made_for_kids", False)
+    return data
+
+
+def _scene_label(prompt: str) -> str:
+    words = " ".join(prompt.split())
+    return words[:48].rstrip(" ,.")
+
+
+def automation_root() -> Path:
+    return project_root_from(Path.cwd())

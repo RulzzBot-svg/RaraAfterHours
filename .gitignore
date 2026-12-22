@@ -5,6 +5,10 @@ __pycache__/
 venv/
 
 .cache/
+.env
+client_secrets.json
+token.json
+runs/
 output/*
 !output/.gitkeep
 
