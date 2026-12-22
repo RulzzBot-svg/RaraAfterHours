@@ -47,6 +47,21 @@ class FreesoundFilterTests(unittest.TestCase):
         self.assertIsNotNone(choice)
         self.assertEqual(choice.sound_id, 12)
 
+    def test_keeps_cc0_deed_url(self) -> None:
+        choice = _choice_from_result(
+            {
+                "id": 14,
+                "name": "Window rain",
+                "username": "fieldrecordist",
+                "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+                "duration": 40,
+                "url": "https://freesound.org/s/14/",
+                "previews": {"preview-hq-mp3": "https://cdn.example/rain.mp3"},
+            }
+        )
+        self.assertIsNotNone(choice)
+        self.assertEqual(choice.license, CC0)
+
     def test_rejects_other_licenses(self) -> None:
         choice = _choice_from_result(
             {
@@ -54,6 +69,19 @@ class FreesoundFilterTests(unittest.TestCase):
                 "name": "Rain",
                 "username": "someone",
                 "license": "Attribution",
+                "duration": 40,
+                "previews": {"preview-hq-mp3": "https://cdn.example/rain.mp3"},
+            }
+        )
+        self.assertIsNone(choice)
+
+    def test_rejects_attribution_deed_url(self) -> None:
+        choice = _choice_from_result(
+            {
+                "id": 15,
+                "name": "Rain",
+                "username": "someone",
+                "license": "https://creativecommons.org/licenses/by/4.0/",
                 "duration": 40,
                 "previews": {"preview-hq-mp3": "https://cdn.example/rain.mp3"},
             }
