@@ -1,10 +1,13 @@
-# One automated video: Gemini scene, Freesound CC0 audio, render, optional YouTube upload.
+# One automated video: a saved scene or a Gemini scene, rain audio, render, optional upload.
 # Secrets stay in .env, not in this file.
+# If assets/scenes has jpg, jpeg, png, or webp images, --auto uses the next unused one
+# and skips Gemini. The starter cozy-window.png is ignored.
 
 duration: 3h
 privacy: private
 category_id: "10"
 made_for_kids: false
+scenes_dir: assets/scenes
 
 gemini:
   model: gemini-3.1-flash-image

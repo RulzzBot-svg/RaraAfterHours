@@ -1,8 +1,9 @@
-"""Make one video from a Gemini scene and Freesound CC0 audio, then optionally upload it."""
+"""Make videos from saved scenes or Gemini, then add rain and optionally upload."""
 
 from __future__ import annotations
 
 import json
+import os
 import random
 from datetime import datetime
 from pathlib import Path
@@ -14,8 +15,10 @@ from ambient_studio.envfile import load_env
 from ambient_studio.freesound import FreesoundError, choose_sound, download_wav
 from ambient_studio.gemini_images import generate_scene
 from ambient_studio.render import render_config
-from ambient_studio.samples import project_root_from
+from ambient_studio.samples import SAMPLE_RAIN, SAMPLE_SCENE, SAMPLE_THUNDER, project_root_from
 from ambient_studio.youtube_upload import upload_video
+
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 def run_auto(
@@ -34,55 +37,74 @@ def run_auto(
     if test and upload:
         raise ValueError("Preview renders stay local. Run --auto --upload without --test.")
 
+    folder = _scenes_dir(root, settings)
+    local_scenes = list_local_scenes(folder)
+    used = _load_used(root)
+    claimed = set(used)
+    if local_scenes:
+        remaining = [scene for scene in local_scenes if scene.name not in claimed]
+        if not remaining:
+            raise RuntimeError(
+                f"Every saved scene in {folder} has already been used. "
+                "Add new images, or delete .cache/ambient-studio/used-scenes.json to start over."
+            )
+        if count > len(remaining):
+            print(f"Only {len(remaining)} unused scene(s) left. Rendering those.")
+            count = len(remaining)
+
     outputs: list[Path] = []
     for index in range(count):
         print(f"\n== automated video {index + 1} of {count} ==")
+        scene_path = None
+        if local_scenes:
+            scene_path = next(scene for scene in local_scenes if scene.name not in claimed)
+            claimed.add(scene_path.name)
         outputs.append(
-            _run_one(root, settings, test=test, upload=upload, verbose=verbose)
+            _run_one(
+                root,
+                settings,
+                scene_path=scene_path,
+                test=test,
+                upload=upload,
+                verbose=verbose,
+            )
         )
+        if scene_path is not None and not test:
+            used.append(scene_path.name)
+            _save_used(root, used)
     return outputs
 
 
-def _run_one(root: Path, settings: dict, *, test: bool, upload: bool, verbose: bool) -> Path:
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+def _run_one(
+    root: Path,
+    settings: dict,
+    *,
+    scene_path: Path | None,
+    test: bool,
+    upload: bool,
+    verbose: bool,
+) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     run_dir = root / "runs" / stamp
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    prompt = random.choice(settings["gemini"]["prompts"])
-    scene_label = _scene_label(prompt)
-    print("Generating scene with Gemini...")
-    scene_path = generate_scene(
-        prompt,
-        run_dir / "scene.png",
-        model=settings["gemini"]["model"],
-        aspect_ratio=settings["gemini"]["aspect_ratio"],
-        image_size=settings["gemini"]["image_size"],
-    )
-
-    freesound = settings["freesound"]
-    print("Searching Freesound for Creative Commons 0 rain...")
-    rain = choose_sound(
-        freesound["rain_query"],
-        min_duration=float(freesound["min_duration"]),
-        max_duration=float(freesound["max_duration"]),
-        license_name=freesound["license"],
-    )
-    rain_path = download_wav(rain, run_dir / "rain.wav")
-    credits = [rain.credit_line()]
-
-    thunder_path = None
-    try:
-        print("Searching Freesound for Creative Commons 0 thunder...")
-        thunder = choose_sound(
-            freesound["thunder_query"],
-            min_duration=float(freesound["min_duration"]),
-            max_duration=float(freesound["max_duration"]),
-            license_name=freesound["license"],
+    prompt = ""
+    if scene_path is not None:
+        scene_label = _file_scene_label(scene_path)
+        print(f"Using saved scene: {scene_path.name}")
+    else:
+        prompt = random.choice(settings["gemini"]["prompts"])
+        scene_label = _scene_label(prompt)
+        print("Generating scene with Gemini...")
+        scene_path = generate_scene(
+            prompt,
+            run_dir / "scene.png",
+            model=settings["gemini"]["model"],
+            aspect_ratio=settings["gemini"]["aspect_ratio"],
+            image_size=settings["gemini"]["image_size"],
         )
-        thunder_path = download_wav(thunder, run_dir / "thunder.wav")
-        credits.append(thunder.credit_line())
-    except FreesoundError as exc:
-        print(f"Thunder skipped: {exc}")
+
+    rain_path, thunder_path, credits = _rain_tracks(root, run_dir, settings)
 
     config_path = _write_run_config(
         root,
@@ -91,11 +113,19 @@ def _run_one(root: Path, settings: dict, *, test: bool, upload: bool, verbose: b
         scene_path=scene_path,
         rain_path=rain_path,
         thunder_path=thunder_path,
-        rain_volume=float(freesound["rain_volume"]),
-        thunder_volume=float(freesound["thunder_volume"]),
+        rain_volume=float(settings["freesound"]["rain_volume"]),
+        thunder_volume=float(settings["freesound"]["thunder_volume"]),
     )
     (run_dir / "credits.json").write_text(
-        json.dumps({"scene": scene_label, "prompt": prompt, "credits": credits}, indent=2),
+        json.dumps(
+            {
+                "scene": scene_label,
+                "scene_file": scene_path.name,
+                "prompt": prompt,
+                "credits": credits,
+            },
+            indent=2,
+        ),
         encoding="utf-8",
     )
 
@@ -119,6 +149,53 @@ def _run_one(root: Path, settings: dict, *, test: bool, upload: bool, verbose: b
     return video
 
 
+def _rain_tracks(
+    root: Path,
+    run_dir: Path,
+    settings: dict,
+) -> tuple[Path, Path | None, list[str]]:
+    freesound = settings["freesound"]
+    if not os.environ.get("FREESOUND_API_KEY", "").strip():
+        rain_path = root / SAMPLE_RAIN
+        thunder_path = root / SAMPLE_THUNDER
+        if not rain_path.is_file():
+            raise FileNotFoundError(
+                "No Freesound key and no local rain audio. Add FREESOUND_API_KEY to .env "
+                "or run python main.py --make-samples."
+            )
+        print("No Freesound key found. Using the local rain audio.")
+        credits = ["Local sample rain audio"]
+        if thunder_path.is_file():
+            credits.append("Local sample thunder audio")
+            return rain_path, thunder_path, credits
+        return rain_path, None, credits
+
+    print("Searching Freesound for Creative Commons 0 rain...")
+    rain = choose_sound(
+        freesound["rain_query"],
+        min_duration=float(freesound["min_duration"]),
+        max_duration=float(freesound["max_duration"]),
+        license_name=freesound["license"],
+    )
+    rain_path = download_wav(rain, run_dir / "rain.wav")
+    credits = [rain.credit_line()]
+
+    thunder_path = None
+    try:
+        print("Searching Freesound for Creative Commons 0 thunder...")
+        thunder = choose_sound(
+            freesound["thunder_query"],
+            min_duration=float(freesound["min_duration"]),
+            max_duration=float(freesound["max_duration"]),
+            license_name=freesound["license"],
+        )
+        thunder_path = download_wav(thunder, run_dir / "thunder.wav")
+        credits.append(thunder.credit_line())
+    except FreesoundError as exc:
+        print(f"Thunder skipped: {exc}")
+    return rain_path, thunder_path, credits
+
+
 def _write_run_config(
     root: Path,
     run_dir: Path,
@@ -135,6 +212,8 @@ def _write_run_config(
     base["duration"] = settings["duration"]
     base["output"] = str((run_dir / "video.mp4").resolve())
     base["video"]["scene"] = str(scene_path.resolve())
+    overlay = base["video"].setdefault("rain_overlay", {})
+    overlay["enabled"] = True
     layers = [
         {
             "name": "rain",
@@ -158,6 +237,47 @@ def _write_run_config(
     return config_path
 
 
+def list_local_scenes(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    scenes = [
+        path
+        for path in folder.iterdir()
+        if path.is_file()
+        and path.suffix.lower() in IMAGE_SUFFIXES
+        and path.name.lower() != SAMPLE_SCENE.name.lower()
+    ]
+    return sorted(scenes, key=lambda path: path.name.lower())
+
+
+def _scenes_dir(root: Path, settings: dict) -> Path:
+    configured = str(settings.get("scenes_dir") or "assets/scenes")
+    folder = Path(configured)
+    if not folder.is_absolute():
+        folder = root / folder
+    return folder
+
+
+def _used_path(root: Path) -> Path:
+    return root / ".cache" / "ambient-studio" / "used-scenes.json"
+
+
+def _load_used(root: Path) -> list[str]:
+    path = _used_path(root)
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        return []
+    return [str(item) for item in data]
+
+
+def _save_used(root: Path, used: list[str]) -> None:
+    path = _used_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(used, indent=2), encoding="utf-8")
+
+
 def _load_automation(path: Path) -> dict:
     if not path.is_file():
         raise FileNotFoundError(f"Missing {path}")
@@ -174,12 +294,18 @@ def _load_automation(path: Path) -> dict:
     data["privacy"] = privacy
     data.setdefault("category_id", "10")
     data.setdefault("made_for_kids", False)
+    data.setdefault("scenes_dir", "assets/scenes")
     return data
 
 
 def _scene_label(prompt: str) -> str:
     words = " ".join(prompt.split())
     return words[:48].rstrip(" ,.")
+
+
+def _file_scene_label(path: Path) -> str:
+    words = path.stem.replace("_", " ").replace("-", " ")
+    return _scene_label(words)
 
 
 def automation_root() -> Path:

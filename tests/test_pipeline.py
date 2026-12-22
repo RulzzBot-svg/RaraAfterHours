@@ -1,9 +1,15 @@
 import base64
+import tempfile
 import unittest
 
 from ambient_studio.freesound import CC0, _choice_from_result
 from ambient_studio.gemini_images import GeminiError, extract_image_bytes
-from ambient_studio.pipeline import _load_automation, _scene_label
+from ambient_studio.pipeline import (
+    _file_scene_label,
+    _load_automation,
+    _scene_label,
+    list_local_scenes,
+)
 from pathlib import Path
 
 
@@ -65,6 +71,20 @@ class AutomationConfigTests(unittest.TestCase):
     def test_scene_label_is_short(self) -> None:
         label = _scene_label("Cozy rainy night viewed from inside a warm room, with a lamp")
         self.assertLessEqual(len(label), 48)
+
+    def test_saved_scenes_are_sorted_and_skip_the_starter(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            (folder / "cozy-window.png").write_bytes(b"starter")
+            (folder / "b-cabin.JPG").write_bytes(b"jpg")
+            (folder / "a-window.webp").write_bytes(b"webp")
+            (folder / "notes.txt").write_text("skip", encoding="utf-8")
+            (folder / "rain.gif").write_bytes(b"gif")
+            names = [path.name for path in list_local_scenes(folder)]
+        self.assertEqual(names, ["a-window.webp", "b-cabin.JPG"])
+
+    def test_filename_becomes_the_scene_label(self) -> None:
+        self.assertEqual(_file_scene_label(Path("rainy-attic_window.jpg")), "rainy attic window")
 
 
 if __name__ == "__main__":
