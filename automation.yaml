@@ -1,0 +1,56 @@
+# One automated video: Gemini scene, Freesound CC0 audio, render, optional YouTube upload.
+# Secrets stay in .env, not in this file.
+
+duration: 3h
+privacy: private
+category_id: "10"
+made_for_kids: false
+
+gemini:
+  model: gemini-3.1-flash-image
+  aspect_ratio: "16:9"
+  image_size: 2K
+  prompts:
+    - >-
+      Cozy rainy night viewed from inside a warm room, 16:9 cinematic still.
+      A wooden window with rain on the glass, soft lamp light, a folded blanket
+      in the foreground, distant blurred city lights, calm sleep atmosphere,
+      no text, no people, no logos.
+    - >-
+      Cozy attic bedroom on a rainy evening, 16:9 cinematic still.
+      Rain streaks on a small window, warm lamp, books and a mug on the sill,
+      quiet blue night outside, soft shadows, no text, no people, no logos.
+    - >-
+      Rainy cabin window at night, 16:9 cinematic still.
+      Pine trees barely visible through wet glass, a warm interior glow,
+      a knitted throw in the corner, peaceful and dim, no text, no people, no logos.
+    - >-
+      Cozy cafe corner after closing on a rainy night, 16:9 cinematic still.
+      Empty wooden table by a fogged window, rain outside, one warm pendant light,
+      calm and uncluttered, no text, no people, no logos.
+
+freesound:
+  rain_query: rain
+  thunder_query: distant thunder
+  license: Creative Commons 0
+  min_duration: 25
+  max_duration: 600
+  rain_volume: 0.84
+  thunder_volume: 0.28
+
+youtube:
+  title: "Rainy Night Ambience for Sleep | {scene}"
+  description: |
+    Soft rain and a quiet night scene for sleep, study, or rest.
+
+    Scene: {scene}
+    Sounds from Freesound, Creative Commons 0:
+    {credits}
+
+    Rara After Hours
+  tags:
+    - rain sounds
+    - sleep
+    - ambience
+    - cozy rain
+    - relaxing rain

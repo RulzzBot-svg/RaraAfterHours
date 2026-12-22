@@ -1,0 +1,71 @@
+import base64
+import unittest
+
+from ambient_studio.freesound import CC0, _choice_from_result
+from ambient_studio.gemini_images import GeminiError, extract_image_bytes
+from ambient_studio.pipeline import _load_automation, _scene_label
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class GeminiParseTests(unittest.TestCase):
+    def test_extracts_camel_case_image(self) -> None:
+        payload = base64.b64encode(b"png-bytes").decode("ascii")
+        body = {
+            "candidates": [
+                {"content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": payload}}]}}
+            ]
+        }
+        self.assertEqual(extract_image_bytes(body), b"png-bytes")
+
+    def test_missing_image_raises(self) -> None:
+        with self.assertRaises(GeminiError):
+            extract_image_bytes({"candidates": [{"finishReason": "STOP", "content": {"parts": []}}]})
+
+
+class FreesoundFilterTests(unittest.TestCase):
+    def test_keeps_cc0_preview(self) -> None:
+        choice = _choice_from_result(
+            {
+                "id": 12,
+                "name": "Soft rain",
+                "username": "fieldrecordist",
+                "license": CC0,
+                "duration": 40,
+                "url": "https://freesound.org/s/12/",
+                "previews": {"preview-hq-mp3": "https://cdn.example/rain.mp3"},
+            }
+        )
+        self.assertIsNotNone(choice)
+        self.assertEqual(choice.sound_id, 12)
+
+    def test_rejects_other_licenses(self) -> None:
+        choice = _choice_from_result(
+            {
+                "id": 13,
+                "name": "Rain",
+                "username": "someone",
+                "license": "Attribution",
+                "duration": 40,
+                "previews": {"preview-hq-mp3": "https://cdn.example/rain.mp3"},
+            }
+        )
+        self.assertIsNone(choice)
+
+
+class AutomationConfigTests(unittest.TestCase):
+    def test_automation_file_loads(self) -> None:
+        settings = _load_automation(ROOT / "automation.yaml")
+        self.assertEqual(settings["privacy"], "private")
+        self.assertGreaterEqual(len(settings["gemini"]["prompts"]), 1)
+        self.assertEqual(settings["freesound"]["license"], CC0)
+
+    def test_scene_label_is_short(self) -> None:
+        label = _scene_label("Cozy rainy night viewed from inside a warm room, with a lamp")
+        self.assertLessEqual(len(label), 48)
+
+
+if __name__ == "__main__":
+    unittest.main()
