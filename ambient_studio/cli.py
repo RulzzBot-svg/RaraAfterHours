@@ -36,7 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--check", action="store_true", help="Confirm FFmpeg is available and exit")
     parser.add_argument("--check-keys", action="store_true", help="Show which automation keys are present")
-    parser.add_argument("--auto", action="store_true", help="Generate a scene, fetch CC0 rain, and render")
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Use the next saved scene, or Gemini if none are saved, then add rain and render",
+    )
     parser.add_argument("--upload", action="store_true", help="Upload the automated full render to YouTube")
     parser.add_argument("--count", type=int, default=1, help="How many automated videos to make")
     parser.add_argument("--youtube-login", action="store_true", help="Sign in to YouTube and save the token")

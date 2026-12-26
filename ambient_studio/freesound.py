@@ -113,9 +113,9 @@ def download_wav(choice: SoundChoice, destination: Path) -> Path:
 
 
 def _choice_from_result(item: dict) -> SoundChoice | None:
-    license_name = str(item.get("license") or "")
-    if license_name != CC0:
+    if not _is_cc0(str(item.get("license") or "")):
         return None
+    license_name = CC0
     previews = item.get("previews") or {}
     preview_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
     if not preview_url:
@@ -130,6 +130,14 @@ def _choice_from_result(item: dict) -> SoundChoice | None:
         page_url=str(item.get("url") or f"https://freesound.org/s/{sound_id}/"),
         preview_url=str(preview_url),
     )
+
+
+def _is_cc0(license_name: str) -> bool:
+    """Accept the license name and the deed URL Freesound actually returns."""
+    value = license_name.strip().lower().rstrip("/")
+    if value == CC0.lower():
+        return True
+    return value.endswith("creativecommons.org/publicdomain/zero/1.0")
 
 
 def _get_json(url: str) -> dict:

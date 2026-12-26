@@ -51,11 +51,13 @@ python main.py --config config.yaml
 
 The sample config uses `duration: 3h` and writes `output/cozy-rain.mp4`.
 
+A full render does not redraw every frame of the 3 hours. It encodes one short looping picture, repeats that loop, and mixes the rain audio once. The terminal shows FFmpeg progress while this runs. The first full render of a scene spends a few minutes on the loop. Later renders of the same scene reuse the cached loop.
+
 ## Config
 
 All settings for one video live in `config.yaml` (JSON works too):
 
-- `video.scene`: 16:9 still image
+- `video.scene`: 16:9 still image. JPG, JPEG, PNG, and WebP work.
 - `duration`: `3h`, `90m`, `1:30:00`, or seconds
 - `audio.layers`: rain, thunder, music, or any other stem, each with its own `volume`
 - `audio.warmth`: gentle high-cut and low-cut so hiss and rumble stay soft
@@ -78,12 +80,24 @@ python main.py --batch configs
 
 ## Automated videos
 
+Put saved scene images in `assets/scenes/`. JPG, JPEG, PNG, and WebP all work. A 16:9 image fits best.
+
 `--auto` makes one new video without editing `config.yaml`:
 
-1. Gemini generates a 16:9 cozy scene.
-2. Freesound supplies Creative Commons 0 rain, and thunder when a matching CC0 sound is found.
-3. The existing renderer builds the MP4.
+1. The next unused image in `assets/scenes/` is used, in filename order. Gemini is called only when that folder has no saved images besides the starter `cozy-window.png`.
+2. Freesound supplies Creative Commons 0 rain, and thunder when a matching CC0 sound is found. Without a Freesound key, the local sample rain is used.
+3. The renderer adds the looping rain overlay and builds the MP4.
 4. `--upload` sends that full render to YouTube.
+
+A full render marks that image as used, so the next `--auto` run takes the following image. Previews with `--test` do not mark an image used. To start the folder over, delete `.cache/ambient-studio/used-scenes.json`.
+
+```powershell
+python main.py --auto --test
+python main.py --auto --count 3 --test
+python main.py --auto --upload
+```
+
+`--auto --upload` renders the full duration from `automation.yaml` and uploads it as private. You can make the Gemini images yourself and drop them in `assets/scenes/`. The tool uses the next unused image, adds rain, and does not call the Gemini API.
 
 Copy `.env.example` to `.env` and add your keys:
 
