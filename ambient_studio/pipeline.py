@@ -67,11 +67,9 @@ def run_auto(
                 test=test,
                 upload=upload,
                 verbose=verbose,
+                used=used,
             )
         )
-        if scene_path is not None and not test:
-            used.append(scene_path.name)
-            _save_used(root, used)
     return outputs
 
 
@@ -83,6 +81,7 @@ def _run_one(
     test: bool,
     upload: bool,
     verbose: bool,
+    used: list[str],
 ) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     run_dir = root / "runs" / stamp
@@ -131,6 +130,9 @@ def _run_one(
 
     config = load_config(config_path)
     video = render_config(config, test=test, verbose=verbose)
+    if scene_path is not None and not test and scene_path.name not in used:
+        used.append(scene_path.name)
+        _save_used(root, used)
     if upload:
         youtube = settings["youtube"]
         title = youtube["title"].format(scene=scene_label)
@@ -147,6 +149,56 @@ def _run_one(
         )
         print(f"Uploaded: {url}")
     return video
+
+
+def upload_last(root: Path) -> str:
+    """Upload the newest finished full render without rendering it again."""
+    root = root.resolve()
+    load_env(root)
+    settings = _load_automation(root / "automation.yaml")
+    run_dir, video = _latest_render(root)
+    credits_path = run_dir / "credits.json"
+    scene_label = run_dir.name
+    credits: list[str] = []
+    scene_file = ""
+    if credits_path.is_file():
+        payload = json.loads(credits_path.read_text(encoding="utf-8"))
+        scene_label = str(payload.get("scene") or scene_label)
+        credits = [str(item) for item in payload.get("credits") or []]
+        scene_file = str(payload.get("scene_file") or "")
+    youtube = settings["youtube"]
+    print(f"Uploading {video}...")
+    url = upload_video(
+        root,
+        video,
+        title=youtube["title"].format(scene=scene_label),
+        description=youtube["description"].format(scene=scene_label, credits="\n".join(credits)),
+        tags=list(youtube["tags"]),
+        category_id=str(settings["category_id"]),
+        privacy=str(settings["privacy"]),
+        made_for_kids=bool(settings["made_for_kids"]),
+    )
+    if scene_file:
+        used = _load_used(root)
+        if scene_file not in used:
+            used.append(scene_file)
+            _save_used(root, used)
+    print(f"Uploaded: {url}")
+    return url
+
+
+def _latest_render(root: Path) -> tuple[Path, Path]:
+    runs = root / "runs"
+    candidates = []
+    if runs.is_dir():
+        for folder in runs.iterdir():
+            video = folder / "video.mp4"
+            if folder.is_dir() and video.is_file() and video.stat().st_size > 1000:
+                candidates.append(folder)
+    if not candidates:
+        raise FileNotFoundError("No finished video.mp4 found under runs/. Render one before uploading.")
+    newest = max(candidates, key=lambda path: path.stat().st_mtime)
+    return newest, newest / "video.mp4"
 
 
 def _rain_tracks(

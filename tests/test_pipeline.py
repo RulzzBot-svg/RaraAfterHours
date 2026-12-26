@@ -4,6 +4,7 @@ import unittest
 
 from ambient_studio.freesound import CC0, _choice_from_result
 from ambient_studio.gemini_images import GeminiError, extract_image_bytes
+from ambient_studio.youtube_upload import YouTubeError, _upload_chunks
 from ambient_studio.pipeline import (
     _file_scene_label,
     _load_automation,
@@ -87,6 +88,33 @@ class FreesoundFilterTests(unittest.TestCase):
             }
         )
         self.assertIsNone(choice)
+
+
+class UploadRetryTests(unittest.TestCase):
+    def test_retries_a_dropped_connection(self) -> None:
+        request = _FlakyUpload()
+        waits: list[float] = []
+        response = _upload_chunks(request, attempts=3, sleeper=waits.append)
+        self.assertEqual(response["id"], "abc123")
+        self.assertEqual(request.calls, 2)
+        self.assertEqual(waits, [2])
+
+    def test_gives_up_after_repeated_drops(self) -> None:
+        request = _FlakyUpload(failures=5)
+        with self.assertRaises(YouTubeError):
+            _upload_chunks(request, attempts=2, sleeper=lambda _wait: None)
+
+
+class _FlakyUpload:
+    def __init__(self, failures: int = 1) -> None:
+        self.failures = failures
+        self.calls = 0
+
+    def next_chunk(self, num_retries: int = 0) -> tuple[None, dict | None]:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
+        return None, {"id": "abc123"}
 
 
 class AutomationConfigTests(unittest.TestCase):

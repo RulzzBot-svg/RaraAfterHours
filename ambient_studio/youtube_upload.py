@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 
@@ -72,15 +73,37 @@ def upload_video(
     }
     media = media_upload(str(video), mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
-    response = None
-    while response is None:
-        status, response = request.next_chunk()
-        if status:
-            print(f"Upload {int(status.progress() * 100)}%")
+    response = _upload_chunks(request)
     video_id = response.get("id")
     if not video_id:
         raise YouTubeError(f"YouTube upload finished without a video id: {response}")
     return f"https://youtu.be/{video_id}"
+
+
+def _upload_chunks(request, *, attempts: int = 8, sleeper=time.sleep) -> dict:
+    """Send a resumable upload, retrying when the connection drops mid-transfer."""
+    response = None
+    failures = 0
+    while response is None:
+        try:
+            status, response = request.next_chunk(num_retries=3)
+        except (ConnectionError, TimeoutError, OSError) as exc:
+            failures += 1
+            if failures > attempts:
+                raise YouTubeError(
+                    "YouTube closed the upload connection. The rendered video is still on this computer. "
+                    "Run python main.py --upload-last to upload it again."
+                ) from exc
+            wait = min(60, 2 ** failures)
+            print(f"Upload connection dropped ({exc}). Retrying in {wait}s...", flush=True)
+            sleeper(wait)
+            continue
+        failures = 0
+        if status:
+            print(f"Upload {int(status.progress() * 100)}%")
+    if not isinstance(response, dict):
+        raise YouTubeError(f"YouTube upload finished without a video id: {response}")
+    return response
 
 
 def _google_imports():

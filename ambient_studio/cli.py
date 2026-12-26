@@ -12,7 +12,7 @@ from ambient_studio.envfile import load_env
 from ambient_studio.ffmpeg_support import FFmpegError, ffmpeg_version
 from ambient_studio.freesound import FreesoundError
 from ambient_studio.gemini_images import GeminiError
-from ambient_studio.pipeline import automation_root, run_auto
+from ambient_studio.pipeline import automation_root, run_auto, upload_last
 from ambient_studio.render import render_batch, render_config
 from ambient_studio.samples import ensure_samples, project_root_from
 from ambient_studio.youtube_upload import YouTubeError, login
@@ -42,6 +42,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use the next saved scene, or Gemini if none are saved, then add rain and render",
     )
     parser.add_argument("--upload", action="store_true", help="Upload the automated full render to YouTube")
+    parser.add_argument(
+        "--upload-last",
+        action="store_true",
+        help="Upload the newest finished render without rendering it again",
+    )
     parser.add_argument("--count", type=int, default=1, help="How many automated videos to make")
     parser.add_argument("--youtube-login", action="store_true", help="Sign in to YouTube and save the token")
     parser.add_argument("--verbose", action="store_true", help="Print the FFmpeg command and live stats")
@@ -65,6 +70,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.youtube_login:
             token = login(root)
             print(f"Saved YouTube login to {token}")
+            return 0
+
+        if args.upload_last:
+            upload_last(automation_root())
             return 0
 
         if args.auto:

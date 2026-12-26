@@ -138,6 +138,12 @@ python main.py --youtube-login
 python main.py --auto --upload
 ```
 
+If the render finished and the upload failed, upload that same file again without rendering:
+
+```powershell
+python main.py --upload-last
+```
+
 `automation.yaml` starts with `privacy: private`. Change it to `unlisted` or `public` when you want the video visible. The first Google sign-in can show an unverified-app warning until that Cloud project is verified.
 
 To run this every day, point Windows Task Scheduler at `scripts/daily-upload.ps1`.
