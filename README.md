@@ -51,6 +51,8 @@ python main.py --config config.yaml
 
 The sample config uses `duration: 3h` and writes `output/cozy-rain.mp4`.
 
+A full render does not redraw every frame of the 3 hours. It encodes one short looping picture, repeats that loop, and mixes the rain audio once. The terminal shows FFmpeg progress while this runs. The first full render of a scene spends a few minutes on the loop. Later renders of the same scene reuse the cached loop.
+
 ## Config
 
 All settings for one video live in `config.yaml` (JSON works too):
@@ -92,7 +94,10 @@ A full render marks that image as used, so the next `--auto` run takes the follo
 ```powershell
 python main.py --auto --test
 python main.py --auto --count 3 --test
+python main.py --auto --upload
 ```
+
+`--auto --upload` renders the full duration from `automation.yaml` and uploads it as private. You can make the Gemini images yourself and drop them in `assets/scenes/`. The tool uses the next unused image, adds rain, and does not call the Gemini API.
 
 Copy `.env.example` to `.env` and add your keys:
 

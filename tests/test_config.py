@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 
 from ambient_studio.config import ConfigError, fit_fades, load_config, parse_duration
+from ambient_studio.render import visual_loop_seconds
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +45,7 @@ class ConfigFileTests(unittest.TestCase):
         self.assertGreaterEqual(len(config.audio.layers), 2)
         names = [layer.name for layer in config.audio.layers]
         self.assertIn("rain", names)
+        self.assertEqual(visual_loop_seconds(config, None), 144.0)
 
 
 if __name__ == "__main__":

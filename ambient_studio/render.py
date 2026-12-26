@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from pathlib import Path
 
 from ambient_studio.config import AudioLayer, RenderConfig, fit_fades
@@ -13,6 +14,13 @@ from ambient_studio.samples import (
     project_root_from,
     write_rain_overlay,
 )
+
+# Generated rain overlay length. Breath and vignette periods divide the visual loop.
+RAIN_LOOP_SECONDS = 8
+BREATH_PERIOD = 16
+VIGNETTE_PERIOD = 24
+# Full renders longer than this reuse one encoded loop instead of redrawing every frame.
+LOOP_RENDER_AFTER = 180.0
 
 
 def render_config(
@@ -41,17 +49,20 @@ def render_config(
     prepared = [_prepare_layer(layer, config, cache) for layer in layers]
     overlay = _prepare_overlay(config, cache) if config.video.rain_overlay.enabled else None
 
-    command = build_ffmpeg_command(
-        config,
-        duration=duration,
-        output=output,
-        layers=prepared,
-        overlay=overlay,
-    )
-    if verbose:
-        print(" ".join(command), flush=True)
-    print(f"Rendering {duration:.0f}s -> {output}", flush=True)
-    run(command, capture=not verbose)
+    if duration > LOOP_RENDER_AFTER:
+        _render_from_loop(config, duration, output, prepared, overlay, cache, verbose=verbose)
+    else:
+        command = build_ffmpeg_command(
+            config,
+            duration=duration,
+            output=output,
+            layers=prepared,
+            overlay=overlay,
+        )
+        if verbose:
+            print(" ".join(command), flush=True)
+        print(f"Rendering {duration:.0f}s -> {output}", flush=True)
+        run(command, capture=False)
     if not output.is_file() or output.stat().st_size < 1000:
         raise FFmpegError(f"Render finished but {output} is missing or empty")
     print(f"Wrote {output}")
@@ -117,8 +128,8 @@ def build_ffmpeg_command(
         overlay_index = 1 + len(layers)
         command += ["-stream_loop", "-1", "-i", str(overlay)]
 
-    filters = [_video_chain(config, duration, overlay_index)]
-    audio_label = _audio_chain(config, duration, layers, filters)
+    filters = [_video_chain(config, duration, overlay_index, cycle_seconds=_motion_cycle(config, overlay))]
+    audio_label = _audio_chain(config, duration, layers, filters, start_index=1)
     command += [
         "-filter_complex",
         ";".join(filters),
@@ -161,9 +172,16 @@ def build_ffmpeg_command(
     return command
 
 
-def _video_chain(config: RenderConfig, duration: float, overlay_index: int | None) -> str:
+def _video_chain(
+    config: RenderConfig,
+    duration: float,
+    overlay_index: int | None,
+    *,
+    cycle_seconds: float,
+    fades: bool = True,
+) -> str:
     video = config.video
-    fade_in, fade_out = fit_fades(duration, video.fade_in, video.fade_out)
+    fade_in, fade_out = fit_fades(duration, video.fade_in, video.fade_out) if fades else (0.0, 0.0)
     width, height = video.width, video.height
     parts = [
         f"scale={width}:{height}:force_original_aspect_ratio=increase",
@@ -174,22 +192,22 @@ def _video_chain(config: RenderConfig, duration: float, overlay_index: int | Non
     if motion.enabled and motion.zoom > 1.001:
         scaled_w = _even(width * motion.zoom)
         scaled_h = _even(height * motion.zoom)
-        cycle = motion.cycle_seconds
+        cycle = cycle_seconds
         drift = motion.drift
         parts.append(f"scale={scaled_w}:{scaled_h}")
         parts.append(
             "crop="
             f"{width}:{height}:"
             f"x='(iw-ow)/2+(iw-ow)/2*{drift:.4f}*sin(2*PI*t/{cycle:.3f})':"
-            f"y='(ih-oh)/2+(ih-oh)/2*{drift:.4f}*cos(2*PI*t/{cycle * 1.17:.3f})'"
+            f"y='(ih-oh)/2+(ih-oh)/2*{drift:.4f}*cos(2*PI*t/{cycle:.3f})'"
         )
     if motion.enabled and motion.light_breathing > 0:
         breath = motion.light_breathing
         parts.append(
-            f"eq=eval=frame:brightness='{breath:.4f}*sin(2*PI*t/16)':saturation=1.02"
+            f"eq=eval=frame:brightness='{breath:.4f}*sin(2*PI*t/{BREATH_PERIOD})':saturation=1.02"
         )
     if motion.enabled and motion.vignette:
-        parts.append("vignette=angle='PI/5+0.035*sin(2*PI*t/18)':eval=frame")
+        parts.append(f"vignette=angle='PI/5+0.035*sin(2*PI*t/{VIGNETTE_PERIOD})':eval=frame")
     if fade_in > 0:
         parts.append(f"fade=t=in:st=0:d={fade_in:.3f}")
     if fade_out > 0:
@@ -216,6 +234,8 @@ def _audio_chain(
     duration: float,
     layers: list[tuple[AudioLayer, Path]],
     filters: list[str],
+    *,
+    start_index: int = 1,
 ) -> str:
     fade_in, fade_out = fit_fades(duration, config.audio.fade_in, config.audio.fade_out)
     rate = config.audio.sample_rate
@@ -225,7 +245,8 @@ def _audio_chain(
             f"anullsrc=r={rate}:cl=stereo,atrim=0:{duration:.3f},asetpts=PTS-STARTPTS[silence]"
         )
         labels.append("silence")
-    for index, (layer, _prepared) in enumerate(layers, start=1):
+    for offset, (layer, _prepared) in enumerate(layers):
+        index = start_index + offset
         label = f"a{index}"
         filters.append(
             f"[{index}:a]apad=whole_dur={duration:.3f},atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,"
@@ -372,6 +393,451 @@ def _ensure_sample_assets(config: RenderConfig, root: Path) -> None:
         ensure_samples(root)
     if not config.video.scene.is_file():
         raise FFmpegError(f"Scene image not found: {config.video.scene}")
+
+
+def _render_from_loop(
+    config: RenderConfig,
+    duration: float,
+    output: Path,
+    layers: list[tuple[AudioLayer, Path]],
+    overlay: Path | None,
+    cache: Path,
+    *,
+    verbose: bool,
+) -> None:
+    loop_seconds = visual_loop_seconds(config, overlay)
+    loop_path = _prepare_visual_loop(config, overlay, cache, loop_seconds, verbose=verbose)
+    audio_path = cache / f"mix-{output.stem}-{int(duration)}.m4a"
+    print(f"Building the {duration:.0f}s audio mix...", flush=True)
+    audio_command = _audio_command(config, duration, layers, audio_path)
+    if verbose:
+        print(" ".join(audio_command), flush=True)
+    run(audio_command, capture=False)
+
+    fade_in, fade_out = fit_fades(duration, config.video.fade_in, config.video.fade_out)
+    video_path = cache / f"picture-{output.stem}-{int(duration)}.mp4"
+    print(f"Repeating the {loop_seconds:.0f}s loop into the full video...", flush=True)
+    _assemble_looped_video(
+        config,
+        loop_path,
+        video_path,
+        duration=duration,
+        loop_seconds=loop_seconds,
+        fade_in=fade_in,
+        fade_out=fade_out,
+        verbose=verbose,
+    )
+    ffmpeg, _ = find_ffmpeg()
+    mux = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-i",
+        str(video_path),
+        "-i",
+        str(audio_path),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c",
+        "copy",
+        "-t",
+        f"{duration:.3f}",
+    ]
+    if config.encode.faststart:
+        mux += ["-movflags", "+faststart"]
+    mux.append(str(output))
+    print(f"Muxing -> {output}", flush=True)
+    run(mux, capture=False)
+    audio_path.unlink(missing_ok=True)
+    video_path.unlink(missing_ok=True)
+
+
+def _prepare_visual_loop(
+    config: RenderConfig,
+    overlay: Path | None,
+    cache: Path,
+    loop_seconds: float,
+    *,
+    verbose: bool,
+) -> Path:
+    video = config.video
+    overlay_key = "none"
+    if overlay is not None:
+        overlay_key = _cache_key(overlay, "overlay")
+    key = _cache_key(
+        video.scene,
+        (
+            f"loop:{loop_seconds}:{video.width}x{video.height}:{video.fps}:"
+            f"{video.motion}:{overlay_key}:{video.rain_overlay.opacity}:"
+            f"{config.encode.preset}:{config.encode.crf}:v2"
+        ),
+    )
+    target = cache / f"loop-{key}.mp4"
+    if target.is_file() and target.stat().st_size > 1000:
+        print(f"Using cached visual loop {target.name}", flush=True)
+        return target
+
+    print(f"Rendering a {loop_seconds:.0f}s visual loop once, then repeating it...", flush=True)
+    command = _loop_command(config, loop_seconds, overlay, target)
+    if verbose:
+        print(" ".join(command), flush=True)
+    run(command, capture=False)
+    if not target.is_file() or target.stat().st_size < 1000:
+        raise FFmpegError("Visual loop render finished without a usable file")
+    return target
+
+
+def _loop_command(
+    config: RenderConfig,
+    loop_seconds: float,
+    overlay: Path | None,
+    output: Path,
+) -> list[str]:
+    ffmpeg, _ = find_ffmpeg()
+    video = config.video
+    command = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-loop",
+        "1",
+        "-framerate",
+        str(video.fps),
+        "-t",
+        f"{loop_seconds:.3f}",
+        "-i",
+        str(video.scene),
+    ]
+    overlay_index = None
+    if overlay is not None:
+        overlay_index = 1
+        command += ["-stream_loop", "-1", "-i", str(overlay)]
+    filters = [
+        _video_chain(
+            config,
+            loop_seconds,
+            overlay_index,
+            cycle_seconds=loop_seconds,
+            fades=False,
+        )
+    ]
+    command += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        "[vout]",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        config.encode.preset,
+        "-crf",
+        str(config.encode.crf),
+        "-pix_fmt",
+        "yuv420p",
+        "-profile:v",
+        "high",
+        "-r",
+        str(video.fps),
+        "-g",
+        str(video.fps),
+        "-keyint_min",
+        str(video.fps),
+        "-sc_threshold",
+        "0",
+        "-t",
+        f"{loop_seconds:.3f}",
+        str(output),
+    ]
+    return command
+
+
+def _audio_command(
+    config: RenderConfig,
+    duration: float,
+    layers: list[tuple[AudioLayer, Path]],
+    output: Path,
+) -> list[str]:
+    ffmpeg, _ = find_ffmpeg()
+    command = [ffmpeg, "-y", "-hide_banner"]
+    for layer, prepared in layers:
+        if layer.loop:
+            command += ["-stream_loop", "-1"]
+        command += ["-i", str(prepared)]
+    filters: list[str] = []
+    audio_label = _audio_chain(config, duration, layers, filters, start_index=0)
+    command += [
+        "-filter_complex",
+        ";".join(filters),
+        "-map",
+        f"[{audio_label}]",
+        "-c:a",
+        "aac",
+        "-b:a",
+        config.audio.bitrate,
+        "-ar",
+        str(config.audio.sample_rate),
+        "-ac",
+        "2",
+        "-t",
+        f"{duration:.3f}",
+        str(output),
+    ]
+    return command
+
+
+def _assemble_looped_video(
+    config: RenderConfig,
+    loop_path: Path,
+    output: Path,
+    *,
+    duration: float,
+    loop_seconds: float,
+    fade_in: float,
+    fade_out: float,
+    verbose: bool,
+) -> None:
+    ffmpeg, _ = find_ffmpeg()
+    if fade_in <= 0 and fade_out <= 0:
+        command = [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-stream_loop",
+            "-1",
+            "-i",
+            str(loop_path),
+            "-an",
+            "-c:v",
+            "copy",
+            "-t",
+            f"{duration:.3f}",
+            str(output),
+        ]
+        run(command, capture=False)
+        return
+
+    work = output.parent / f"{output.stem}-parts"
+    work.mkdir(parents=True, exist_ok=True)
+    parts: list[Path] = []
+    if fade_in > 0:
+        head = work / "head.mp4"
+        _encode_loop_slice(
+            config,
+            loop_path,
+            head,
+            start=0.0,
+            duration=fade_in,
+            fade=f"fade=t=in:st=0:d={fade_in:.3f}",
+            verbose=verbose,
+        )
+        parts.append(head)
+
+    middle = duration - fade_in - fade_out
+    if middle > 0.05:
+        body = work / "middle.mp4"
+        _copy_loop_slice(
+            config,
+            loop_path,
+            body,
+            start=fade_in % loop_seconds,
+            duration=middle,
+            loop_seconds=loop_seconds,
+        )
+        parts.append(body)
+
+    if fade_out > 0:
+        tail = work / "tail.mp4"
+        start = (duration - fade_out) % loop_seconds
+        _encode_loop_slice(
+            config,
+            loop_path,
+            tail,
+            start=start,
+            duration=fade_out,
+            fade=f"fade=t=out:st=0:d={fade_out:.3f}",
+            verbose=verbose,
+        )
+        parts.append(tail)
+
+    listing = work / "concat.txt"
+    listing.write_text("".join(f"file '{part.resolve().as_posix()}'\n" for part in parts), encoding="utf-8")
+    command = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(listing),
+        "-c",
+        "copy",
+        str(output),
+    ]
+    if verbose:
+        print(" ".join(command), flush=True)
+    run(command, capture=False)
+
+
+def _encode_loop_slice(
+    config: RenderConfig,
+    loop_path: Path,
+    output: Path,
+    *,
+    start: float,
+    duration: float,
+    fade: str,
+    verbose: bool,
+) -> None:
+    ffmpeg, _ = find_ffmpeg()
+    command = [
+        ffmpeg,
+        "-y",
+        "-hide_banner",
+        "-stream_loop",
+        "-1",
+        "-i",
+        str(loop_path),
+        "-ss",
+        f"{start:.3f}",
+        "-t",
+        f"{duration:.3f}",
+        "-an",
+        "-vf",
+        fade,
+        "-c:v",
+        "libx264",
+        "-preset",
+        config.encode.preset,
+        "-crf",
+        str(config.encode.crf),
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        str(config.video.fps),
+        "-g",
+        str(config.video.fps),
+        "-keyint_min",
+        str(config.video.fps),
+        "-sc_threshold",
+        "0",
+        str(output),
+    ]
+    if verbose:
+        print(" ".join(command), flush=True)
+    run(command, capture=False)
+
+
+def _copy_loop_slice(
+    config: RenderConfig,
+    loop_path: Path,
+    output: Path,
+    *,
+    start: float,
+    duration: float,
+    loop_seconds: float,
+) -> None:
+    ffmpeg, _ = find_ffmpeg()
+    # Re-encoding one rotated loop is cheap and lets the long middle stay a stream copy.
+    rotated = output.with_name(output.stem + "-rotated.mp4")
+    fps = config.video.fps
+    if start > 0.01:
+        run(
+            [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(loop_path),
+                "-ss",
+                f"{start:.3f}",
+                "-t",
+                f"{loop_seconds:.3f}",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                config.encode.preset,
+                "-crf",
+                str(config.encode.crf),
+                "-pix_fmt",
+                "yuv420p",
+                "-r",
+                str(fps),
+                "-g",
+                str(fps),
+                "-keyint_min",
+                str(fps),
+                "-sc_threshold",
+                "0",
+                str(rotated),
+            ],
+            capture=False,
+        )
+        source = rotated
+    else:
+        source = loop_path
+    run(
+        [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-stream_loop",
+            "-1",
+            "-i",
+            str(source),
+            "-an",
+            "-c:v",
+            "copy",
+            "-t",
+            f"{duration:.3f}",
+            str(output),
+        ],
+        capture=False,
+    )
+    rotated.unlink(missing_ok=True)
+
+
+def visual_loop_seconds(config: RenderConfig, overlay: Path | None) -> float:
+    periods = [2]
+    if overlay is not None:
+        periods.append(_overlay_period(overlay))
+    motion = config.video.motion
+    if motion.enabled and motion.light_breathing > 0:
+        periods.append(BREATH_PERIOD)
+    if motion.enabled and motion.vignette:
+        periods.append(VIGNETTE_PERIOD)
+    seconds = periods[0]
+    for period in periods[1:]:
+        seconds = _lcm(seconds, period)
+    if motion.enabled and motion.zoom > 1.001:
+        cycle = max(1, int(round(motion.cycle_seconds)))
+        seconds = ((cycle + seconds - 1) // seconds) * seconds
+    return float(seconds)
+
+
+def _motion_cycle(config: RenderConfig, overlay: Path | None) -> float:
+    if config.video.motion.enabled and config.video.motion.zoom > 1.001:
+        return visual_loop_seconds(config, overlay)
+    return config.video.motion.cycle_seconds
+
+
+def _overlay_period(overlay: Path) -> int:
+    duration = probe_duration(overlay)
+    nearest = int(round(duration))
+    if nearest >= 1 and abs(duration - nearest) <= 0.08:
+        return nearest
+    return RAIN_LOOP_SECONDS
+
+
+def _lcm(left: int, right: int) -> int:
+    return abs(left * right) // math.gcd(left, right)
 
 
 def _preview_path(output: Path) -> Path:
