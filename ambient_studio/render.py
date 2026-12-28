@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ambient_studio.config import AudioLayer, RenderConfig, fit_fades
 from ambient_studio.ffmpeg_support import FFmpegError, find_ffmpeg, probe_duration, run
+from ambient_studio.visuals import BREATH_PERIOD, VIGNETTE_PERIOD, video_chain
 from ambient_studio.samples import (
     SAMPLE_PATHS,
     ensure_samples,
@@ -17,8 +18,6 @@ from ambient_studio.samples import (
 
 # Generated rain overlay length. Breath and vignette periods divide the visual loop.
 RAIN_LOOP_SECONDS = 8
-BREATH_PERIOD = 16
-VIGNETTE_PERIOD = 24
 # Full renders longer than this reuse one encoded loop instead of redrawing every frame.
 LOOP_RENDER_AFTER = 180.0
 
@@ -172,61 +171,7 @@ def build_ffmpeg_command(
     return command
 
 
-def _video_chain(
-    config: RenderConfig,
-    duration: float,
-    overlay_index: int | None,
-    *,
-    cycle_seconds: float,
-    fades: bool = True,
-) -> str:
-    video = config.video
-    fade_in, fade_out = fit_fades(duration, video.fade_in, video.fade_out) if fades else (0.0, 0.0)
-    width, height = video.width, video.height
-    parts = [
-        f"scale={width}:{height}:force_original_aspect_ratio=increase",
-        f"crop={width}:{height}",
-        "setsar=1",
-    ]
-    motion = video.motion
-    if motion.enabled and motion.zoom > 1.001:
-        scaled_w = _even(width * motion.zoom)
-        scaled_h = _even(height * motion.zoom)
-        cycle = cycle_seconds
-        drift = motion.drift
-        parts.append(f"scale={scaled_w}:{scaled_h}")
-        parts.append(
-            "crop="
-            f"{width}:{height}:"
-            f"x='(iw-ow)/2+(iw-ow)/2*{drift:.4f}*sin(2*PI*t/{cycle:.3f})':"
-            f"y='(ih-oh)/2+(ih-oh)/2*{drift:.4f}*cos(2*PI*t/{cycle:.3f})'"
-        )
-    if motion.enabled and motion.light_breathing > 0:
-        breath = motion.light_breathing
-        parts.append(
-            f"eq=eval=frame:brightness='{breath:.4f}*sin(2*PI*t/{BREATH_PERIOD})':saturation=1.02"
-        )
-    if motion.enabled and motion.vignette:
-        parts.append(f"vignette=angle='PI/5+0.035*sin(2*PI*t/{VIGNETTE_PERIOD})':eval=frame")
-    if fade_in > 0:
-        parts.append(f"fade=t=in:st=0:d={fade_in:.3f}")
-    if fade_out > 0:
-        parts.append(f"fade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}")
-    parts.append("setsar=1")
-    if overlay_index is None:
-        parts.append("format=yuv420p")
-        return "[0:v]" + ",".join(parts) + "[vout]"
-
-    # Screen-blend in gbrp. The same blend on yuv420p drops chroma on this FFmpeg build.
-    parts.append("format=gbrp")
-    chain = "[0:v]" + ",".join(parts) + "[base]"
-    opacity = config.video.rain_overlay.opacity
-    overlay = (
-        f"[{overlay_index}:v]scale={width}:{height},fps={video.fps},format=gbrp,setsar=1[rainv];"
-        f"[base][rainv]blend=all_mode=screen:all_opacity={opacity:.3f}:shortest=1,"
-        f"setsar=1,format=yuv420p[vout]"
-    )
-    return chain + ";" + overlay
+_video_chain = video_chain
 
 
 def _audio_chain(

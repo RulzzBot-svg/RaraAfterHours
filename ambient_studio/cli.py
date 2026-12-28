@@ -45,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--count", type=int, default=1, help="How many automated videos to make")
     parser.add_argument("--youtube-login", action="store_true", help="Sign in to YouTube and save the token")
     parser.add_argument("--verbose", action="store_true", help="Print the FFmpeg command and live stats")
+    from ambient_studio.modular.cli import add_arguments
+
+    add_arguments(parser)
     return parser
 
 
@@ -52,6 +55,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         root = project_root_from(Path.cwd())
+        from ambient_studio.modular.cli import requested, run_cli
+
+        if requested(args):
+            passed = argv if argv is not None else sys.argv[1:]
+            return run_cli(args, root, passed)
+
         load_env(root)
 
         if args.check:
