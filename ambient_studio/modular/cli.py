@@ -10,6 +10,9 @@ from ambient_studio.config import ConfigError
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("modular overnight pipeline")
+    group.add_argument("--image", metavar="IMAGE", help="Create a video from this image in assets/scenes, with automatic Freesound audio")
+    group.add_argument("--next", action="store_true", help="Create a video from the next unused image, with automatic Freesound audio")
+    group.add_argument("--new-audio", action="store_true", help="Download different automatic audio for the selected job")
     group.add_argument("--manifest", metavar="FILE", help="Render jobs from a manifest.json or batch.yaml file")
     group.add_argument("--job", action="append", metavar="ID", help="Run only this manifest job; repeat to select several")
     group.add_argument("--preview-60s", action="store_true", help="Build and validate only the 60-second preview")
@@ -31,7 +34,10 @@ def is_manifest_batch(args: argparse.Namespace) -> bool:
 
 def requested(args: argparse.Namespace) -> bool:
     return bool(
-        args.manifest
+        args.image is not None
+        or args.next
+        or args.new_audio
+        or args.manifest
         or is_manifest_batch(args)
         or args.job
         or args.preview_60s
@@ -61,8 +67,15 @@ def run_cli(args: argparse.Namespace, root: Path, passed: list[str]) -> int:
     from ambient_studio.modular.manifest import Job, Stem, apply_overrides, load_manifest
     from ambient_studio.modular.runner import run_jobs
 
+    automatic = bool(
+        args.image is not None
+        or args.next
+        or (args.auto and not args.manifest and not args.batch and not args.job and not args.audio_only_swap)
+    )
     conflicts = []
     for name in ("auto", "upload", "test", "make_samples", "check", "check_keys", "youtube_login"):
+        if name == "auto" and automatic:
+            continue
         if getattr(args, name):
             conflicts.append("--" + name.replace("_", "-"))
     if any(arg == "--config" or arg.startswith("--config=") for arg in passed):
@@ -78,8 +91,19 @@ def run_cli(args: argparse.Namespace, root: Path, passed: list[str]) -> int:
     if args.force and args.stage in ("build_loop", "mux_final"):
         raise ConfigError("--force with a single stage is supported only for normalize_audio; omit --stage to rebuild all stages")
 
+    from ambient_studio.modular import automatic as auto_jobs
+
     manifest = args.manifest or (args.batch if is_manifest_batch(args) else None)
     swap = Path(args.audio_only_swap).expanduser().resolve() if args.audio_only_swap else None
+
+    if automatic:
+        if manifest or args.job or swap or args.audio:
+            raise ConfigError("Use --image or --next by itself, or select existing jobs with --manifest and --job")
+        if args.image is not None and args.next:
+            raise ConfigError("Use either --image or --next")
+        hours = parse_default_hours(args.hours)
+        jobs = auto_jobs.create_jobs(root, image=args.image, hours=hours, count=args.count)
+        return run_prepared(args, root, jobs, pending=True)
 
     if args.audio and not swap:
         raise ConfigError("--audio requires --audio-only-swap VIDEO")
@@ -132,10 +156,66 @@ def run_cli(args: argparse.Namespace, root: Path, passed: list[str]) -> int:
         )
         for job in jobs
     ]
+    if not swap:
+        auto_jobs.resolve_manifest_jobs(jobs, Path(manifest))
+    elif any(job.auto_scene for job in jobs):
+        auto_jobs.resolve_manifest_jobs(jobs, Path(manifest))
+    return run_prepared(args, root, jobs, pending=False)
+
+
+def parse_default_hours(value) -> float:
+    from ambient_studio.modular.manifest import parse_hours
+
+    return parse_hours(8 if value is None else value, "--hours")
+
+
+def run_prepared(args: argparse.Namespace, root: Path, jobs, *, pending: bool) -> int:
+    from ambient_studio.modular import automatic as auto_jobs
+    from ambient_studio.modular.manifest import apply_overrides
+    from ambient_studio.modular.runner import run_jobs
+
+    jobs = [
+        apply_overrides(job, hours=args.hours, fps=args.fps, encoder=args.encoder, audio_bitrate=args.audio_bitrate)
+        for job in jobs
+    ]
+    if args.new_audio and not any(job.auto_audio for job in jobs):
+        raise ConfigError("--new-audio requires a job that downloads its audio automatically")
+
+    ready = []
+    for job in jobs:
+        if pending or job.auto_scene:
+            print(f"[{job.id}] Using image: {job.scene_image}", flush=True)
+        if job.auto_audio:
+            # Check the image before downloading audio.
+            if not job.swap_video:
+                from PIL import Image
+
+                try:
+                    with Image.open(job.scene_image) as image:
+                        image.verify()
+                except (OSError, ValueError) as exc:
+                    raise ConfigError(f"{job.id}: cannot read scene image {job.scene_image}: {exc}") from exc
+            if not args.dry_run:
+                auto_jobs.save_assignment(root, job, pending=pending)
+            if not auto_jobs.prepare_audio(job, root, dry_run=args.dry_run, new_audio=args.new_audio):
+                continue
+        elif not args.dry_run:
+            auto_jobs.save_assignment(root, job, pending=pending)
+        ready.append(job)
+
+    if not ready:
+        print("\nDry run completed. No audio was downloaded and no files were written.")
+        return 0
+
+    def completed(job):
+        if not job.swap_video:
+            auto_jobs.complete_scene(root, job)
+
     return run_jobs(
-        jobs,
+        ready,
         preview=args.preview_60s,
         dry_run=args.dry_run,
         force=args.force,
         stage=args.stage,
+        on_complete=completed,
     )

@@ -21,7 +21,13 @@ def main() -> int:
     args = parser.parse_args()
     try:
         jobs = select_jobs(load_manifest(args.manifest), args.job)
+        from ambient_studio.modular.automatic import apply_saved, saved_audio, resolve_manifest_jobs
+
+        resolve_manifest_jobs(jobs, Path(args.manifest))
         for job in jobs:
+            if job.auto_audio and not apply_saved(job, saved_audio(job)):
+                print(f"{job.id}: automatic audio has not been downloaded yet. Render a preview first.")
+                continue
             write_metadata(apply_overrides(job, hours=args.hours))
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

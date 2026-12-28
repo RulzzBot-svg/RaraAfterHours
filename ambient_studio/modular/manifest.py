@@ -54,6 +54,10 @@ class Job:
     description: str = ""
     swap_video: Path | None = None
     info: dict = field(default_factory=dict, repr=False)
+    auto_audio: bool = False
+    auto_scene: bool = False
+    track_scene: bool = False
+    scene_name_explicit: bool = False
 
     @property
     def stems(self) -> list[Stem]:
@@ -190,14 +194,41 @@ def load_manifest(path: str | Path) -> list[Job]:
                 overlay = resolve(base, item["rain_overlay"], "rain_overlay")
             if mode == "rain_overlay" and overlay is None:
                 raise ConfigError("motion_mode rain_overlay requires rain_overlay to point to a rain loop clip")
-            rain = item.get("rain_stems", [])
-            if not isinstance(rain, list):
-                raise ConfigError("rain_stems must be a list")
-            rain_stems = [parse_stem(base, value, f"rain_stems[{i}]", 0.8) for i, value in enumerate(rain)]
             texture = item.get("texture_stem")
+            rain = item.get("rain_stems", [])
+            auto_audio = rain == "auto" or ("rain_stems" not in item and texture is None)
+            if auto_audio:
+                if texture is not None:
+                    raise ConfigError("Automatic Freesound audio already includes thunder; provide rain_stems to use a custom texture_stem")
+                rain = []
+            if not isinstance(rain, list):
+                raise ConfigError("rain_stems must be a list or auto")
+            rain_stems = [parse_stem(base, value, f"rain_stems[{i}]", 0.8) for i, value in enumerate(rain)]
             texture_stem = parse_stem(base, texture, "texture_stem", 0.3) if texture is not None else None
-            if not rain_stems and texture_stem is None:
+            if not auto_audio and not rain_stems and texture_stem is None:
                 raise ConfigError("Provide at least one rain stem or a texture_stem")
+
+            scene_value = item.get("scene_image")
+            auto_scene = scene_value is None or scene_value == "" or scene_value == "auto"
+            if auto_scene:
+                scene_image = output_dir / job_id / "automatic-scene.png"
+            else:
+                scene_image = resolve(base, scene_value, "scene_image")
+                given = Path(scene_value)
+                if not scene_image.is_file() and not given.is_absolute() and len(given.parts) == 1:
+                    from ambient_studio.samples import project_root_from
+
+                    root = project_root_from(base)
+                    candidate = root / "assets" / "scenes" / given
+                    if candidate.is_file():
+                        scene_image = candidate.resolve()
+                    else:
+                        from ambient_studio.modular.automatic import find_image
+
+                        try:
+                            scene_image = find_image(root, scene_value, base)
+                        except ConfigError:
+                            pass
             output_name = safe_name(item.get("output_name", f"{job_id}.mp4"), "output_name")
             if not output_name.lower().endswith(".mp4"):
                 raise ConfigError("output_name must end in .mp4")
@@ -217,7 +248,7 @@ def load_manifest(path: str | Path) -> list[Job]:
 
             job = Job(
                 id=job_id,
-                scene_image=resolve(base, item.get("scene_image"), "scene_image"),
+                scene_image=scene_image,
                 motion_mode=mode,
                 duration_hours=parse_hours(item.get("duration_hours", 10)),
                 rain_stems=rain_stems,
@@ -232,6 +263,9 @@ def load_manifest(path: str | Path) -> list[Job]:
                 height=int(height),
                 scene_name=str(item.get("scene_name") or job_id.replace("_", " ").replace("-", " ")),
                 description=str(item.get("description") or ""),
+                auto_audio=auto_audio,
+                auto_scene=auto_scene,
+                scene_name_explicit=bool(item.get("scene_name")),
             )
         except ConfigError as exc:
             raise ConfigError(f"{label}: {exc}") from exc

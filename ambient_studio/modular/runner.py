@@ -58,6 +58,7 @@ def run_jobs(
     dry_run: bool = False,
     force: bool = False,
     stage: str | None = None,
+    on_complete=None,
 ) -> int:
     if dry_run:
         print(
@@ -82,6 +83,8 @@ def run_jobs(
     for job in jobs:
         try:
             run_job(job, preview=preview, dry_run=dry_run, force=force, stage=stage)
+            if on_complete is not None and not dry_run and not preview and stage in (None, "mux_final"):
+                on_complete(job)
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"Error [{job.id}]: {exc}", file=sys.stderr, flush=True)
             failed.append(job.id)

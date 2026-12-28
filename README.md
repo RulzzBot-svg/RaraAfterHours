@@ -142,6 +142,34 @@ python main.py --auto --upload
 
 To run this every day, point Windows Task Scheduler at `scripts/daily-upload.ps1`.
 
+## Create a video from an image
+
+Put images in `assets/scenes/`. Give the image filename to use that image, or use `--next` to choose the next unused image in filename order:
+
+```powershell
+python main.py --image cozy-bed-guitar.jpeg --preview-60s
+python main.py --next --preview-60s
+```
+
+The tool downloads Creative Commons 0 rain and thunder from Freesound and creates the video with the modular pipeline. The full render reuses the image and audio from the preview:
+
+```powershell
+python main.py --image cozy-bed-guitar.jpeg --hours 8
+python main.py --next --hours 8
+```
+
+These commands default to 8 hours. A preview leaves the image unused; a completed full render marks it as used. To download different audio for the same image, add `--new-audio`.
+
+A `batch.yaml` job can also contain only an `id` and a filename, or only an `id` to choose the next unused image:
+
+```yaml
+  - id: cozy-bed
+    scene_image: cozy-bed-guitar.jpeg
+    duration_hours: 8
+```
+
+If a job omits `scene_image`, it chooses the next unused image. If it omits both `rain_stems` and `texture_stem`, it downloads audio automatically.
+
 ## Modular overnight batches
 
 `batch.yaml` contains a 10-hour cabin example and a 3-hour companion. Both use the included starter assets. Replace the image and audio paths with your own artwork and sounds, such as a fireplace recording. The same structure works in `manifest.json`. Paths are relative to the manifest.
