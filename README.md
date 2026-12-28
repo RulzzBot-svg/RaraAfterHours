@@ -142,6 +142,58 @@ python main.py --auto --upload
 
 To run this every day, point Windows Task Scheduler at `scripts/daily-upload.ps1`.
 
+## Modular overnight batches
+
+`batch.yaml` contains a 10-hour cabin example and a 3-hour companion. Both use the included starter assets. Replace the image and audio paths with your own artwork and sounds, such as a fireplace recording. The same structure works in `manifest.json`. Paths are relative to the manifest.
+
+```powershell
+python main.py --manifest batch.yaml --job cabin-fireplace-10h --dry-run
+python main.py --manifest batch.yaml --job cabin-fireplace-10h --preview-60s
+```
+
+Open `output/modular/cabin-fireplace-10h/preview-60s.mp4`. When it looks and sounds right, render the full batch or one job:
+
+```powershell
+python main.py --manifest batch.yaml
+python main.py --manifest batch.yaml --job rainy-window-3h
+python main.py --manifest batch.yaml --job cabin-fireplace-10h --hours 8
+```
+
+The modular pipeline has three stages in `ambient_studio/modular/`:
+
+1. `normalize_audio` converts stems to 48 kHz stereo WAV, trims silence at the beginning and end, crossfades each loop, and records loudness and peak levels in `audio/loudness.json`.
+2. `build_loop` creates and validates a seamless 60-second visual loop and a 60-second audio and video preview.
+3. `mux_final` creates the full audio track and combines it with the repeated visual loop without re-encoding the video.
+
+Every full render validates the 60-second loop first and reuses a matching preview. Use `--stage normalize_audio`, `--stage build_loop`, or `--stage mux_final` to run one stage. Later stages require the earlier stages to have completed.
+
+Each manifest job has:
+
+- `id`, `scene_image`, and `output_name`
+- `motion_mode`: `static`, `subtle_pan`, or `rain_overlay`. For `rain_overlay`, set `rain_overlay` to a video clip with rain on a black background.
+- `duration_hours`: defaults to `10`; use `3` for a companion or another value up to YouTube's 12-hour limit.
+- `rain_stems`: a list of paths or objects with `path`, `volume`, and `attribution`.
+- optional `texture_stem`: a quieter layer such as piano, room tone, or fireplace crackle.
+
+Defaults are 1920x1080, 30 fps, H.264, and 192k AAC. Use `--fps 24`, `--audio-bitrate 256k`, or `--encoder h264_nvenc` to change them. Other supported hardware encoders are `h264_qsv`, `h264_amf`, `h264_mf`, and `h264_videotoolbox`.
+
+Progress is saved in `output/modular/<id>/resume_state.json`. Rerun the same command to resume. Changed inputs or settings rebuild only the affected steps. `--force` rebuilds all steps. Existing final videos are preserved by giving a different render a new filename, such as `cabin-fireplace-10h-v2.mp4`.
+
+Replace the audio of an existing video while copying its video stream:
+
+```powershell
+python main.py --audio-only-swap "C:\path\to\video.mp4" --manifest batch.yaml --job cabin-fireplace-10h
+python main.py --audio-only-swap "C:\path\to\video.mp4" --audio assets/audio/rain.wav
+```
+
+Each job writes `output/modular/<id>/metadata.txt`. To generate only the metadata drafts:
+
+```powershell
+python scripts/generate_metadata.py batch.yaml
+```
+
+The modular pipeline never uploads videos. The original `--auto`, `--config`, and `--batch FOLDER` commands remain available. To return to the original workflow, use those commands; modular outputs are stored separately in `output/modular/`.
+
 ## Notes
 
 - Full exports are long. Use `--test` before an overnight render.

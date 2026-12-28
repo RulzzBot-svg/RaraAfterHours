@@ -84,9 +84,15 @@ def write_metadata(job: Job) -> Path:
     path = job.work_dir / "metadata.txt"
     content = render_metadata(job)
     path.parent.mkdir(parents=True, exist_ok=True)
+    generated = path.with_name(".metadata-generated.txt")
     if path.exists():
         existing = path.read_text(encoding="utf-8")
         if existing == content:
+            print(f"[{job.id}] Metadata: {path}", flush=True)
+            return path
+        if generated.is_file() and existing == generated.read_text(encoding="utf-8"):
+            path.write_text(content, encoding="utf-8")
+            generated.write_text(content, encoding="utf-8")
             print(f"[{job.id}] Metadata: {path}", flush=True)
             return path
         # Preserve any edits made during review.
@@ -100,5 +106,7 @@ def write_metadata(job: Job) -> Path:
             index += 1
         path = draft
     path.write_text(content, encoding="utf-8")
+    if path.name == "metadata.txt":
+        generated.write_text(content, encoding="utf-8")
     print(f"[{job.id}] Metadata: {path}", flush=True)
     return path

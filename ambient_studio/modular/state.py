@@ -40,8 +40,7 @@ class Context:
         self.job = job
         self.dry_run = dry_run
         self.force = force
-        name = "resume_state.swap.json" if job.swap_video else "resume_state.json"
-        self.path = job.work_dir / name
+        self.path = job.work_dir / "resume_state.json"
         self.state = {"version": VERSION, "job": job.id, "steps": {}}
         if self.path.is_file():
             try:

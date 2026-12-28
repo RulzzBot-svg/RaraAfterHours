@@ -59,6 +59,12 @@ def run_jobs(
     force: bool = False,
     stage: str | None = None,
 ) -> int:
+    if dry_run:
+        print(
+            "Dry run: normalization commands initially show the full input duration and zero gain. "
+            "The actual render adjusts trimming and gain after analyzing each audio file.",
+            flush=True,
+        )
     checked: set[str] = set()
     errors = []
     for job in jobs:
