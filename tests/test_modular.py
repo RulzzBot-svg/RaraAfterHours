@@ -177,5 +177,33 @@ class ModularRenderTests(unittest.TestCase):
             self.assertEqual(state["steps"]["mux_final.final"]["status"], "completed")
 
 
+    def test_jpeg_scene_produces_standard_yuv420p(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            image = base / "cozy-bed-guitar.jpeg"
+            with Image.open(ROOT / "assets/scenes/cozy-window.png") as source:
+                source.convert("RGB").resize((320, 180)).save(image, "JPEG")
+            manifest = base / "manifest.json"
+            manifest.write_text(json.dumps({
+                "defaults": {"width": 320, "height": 180, "fps": 24},
+                "jobs": [{
+                    "id": "jpeg",
+                    "scene_image": str(image),
+                    "motion_mode": "subtle_pan",
+                    "rain_stems": [str(ROOT / "assets/audio/rain.wav")],
+                }],
+            }), encoding="utf-8")
+            job = load_manifest(manifest)[0]
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                validate_job(job)
+                run_job(job, preview=True)
+            preview = job.work_dir / "preview-60s.mp4"
+            video = stream(probe(preview), "video", preview)
+            self.assertEqual(video["pix_fmt"], "yuv420p")
+            self.assertEqual(video.get("color_range"), "tv")
+
+
 if __name__ == "__main__":
     unittest.main()

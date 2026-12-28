@@ -233,10 +233,12 @@ def build_loop(ctx: Context, stems: list[Path], *, require: bool = False) -> tup
             fades=False,
             seamless_overlay=overlay is not None,
         )
+        # JPEG images are full range. Convert them to standard limited-range video.
+        graph += ";[vout]scale=in_range=auto:out_range=tv,format=yuv420p,setparams=range=limited[vfinal]"
         ctx.encode(
             [
-                *args, "-filter_complex", graph, "-map", "[vout]", "-an",
-                *video_encoding(job),
+                *args, "-filter_complex", graph, "-map", "[vfinal]", "-an",
+                *video_encoding(job), "-color_range", "tv",
                 "-frames:v", str(LOOP_SECONDS * job.fps),
                 "-movflags", "+faststart",
             ],

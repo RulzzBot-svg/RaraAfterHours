@@ -80,7 +80,7 @@ def probe(path: Path) -> dict:
             "error",
             "-show_entries",
             "format=duration,format_name:stream=index,codec_type,codec_name,width,height,pix_fmt,"
-            "sample_rate,channels,channel_layout,duration,r_frame_rate,nb_frames",
+            "sample_rate,channels,channel_layout,duration,r_frame_rate,nb_frames,color_range",
             "-of",
             "json",
             str(path),
