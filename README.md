@@ -151,7 +151,7 @@ python main.py --image cozy-bed-guitar.jpeg --preview-60s
 python main.py --next --preview-60s
 ```
 
-The tool downloads Creative Commons 0 rain and thunder from Freesound and creates the video with the modular pipeline. The full render reuses the image and audio from the preview:
+The tool downloads Creative Commons 0 rain and thunder from Freesound and creates the video with the modular pipeline. The 60-second preview is vertical, 9:16, for a YouTube Short. The full render stays 16:9 and reuses the image and audio from the preview:
 
 ```powershell
 python main.py --image cozy-bed-guitar.jpeg --hours 8
@@ -179,7 +179,7 @@ python main.py --manifest batch.yaml --job cabin-fireplace-10h --dry-run
 python main.py --manifest batch.yaml --job cabin-fireplace-10h --preview-60s
 ```
 
-Open `output/modular/cabin-fireplace-10h/preview-60s.mp4`. When it looks and sounds right, render the full batch or one job:
+Open `output/modular/cabin-fireplace-10h/preview-60s.mp4`. This preview is vertical, 9:16, so you can upload it as a YouTube Short and link the long video from it. The full video stays 16:9. When the preview looks and sounds right, render the full batch or one job:
 
 ```powershell
 python main.py --manifest batch.yaml

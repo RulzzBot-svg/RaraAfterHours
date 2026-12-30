@@ -133,10 +133,36 @@ def mix_arguments(ctx: Context, stems: list[Path], duration: float, *, seamless:
     return [*args, "-filter_complex", ";".join(filters), "-map", "[aout]"]
 
 
-def check_video(path: Path, job: Job, expected: float, *, audio: bool, exact_frames: bool = False) -> None:
+def short_size(job: Job) -> tuple[int, int]:
+    """Vertical 9:16 frame for YouTube Shorts, matching the long video's pixel count on each side."""
+    return job.height, job.width
+
+
+def short_preview_filter(job: Job) -> str:
+    """Keep the full scene visible in the middle of a 9:16 frame, with a blurred copy behind it."""
+    width, height = short_size(job)
+    return (
+        f"[0:v]split=2[short_bg][short_fg];"
+        f"[short_bg]scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},boxblur=20:2,eq=brightness=-0.06,setsar=1[short_back];"
+        f"[short_fg]scale={width}:-2,setsar=1[short_front];"
+        f"[short_back][short_front]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setsar=1[vshort]"
+    )
+
+
+def check_video(
+    path: Path,
+    job: Job,
+    expected: float,
+    *,
+    audio: bool,
+    exact_frames: bool = False,
+    size: tuple[int, int] | None = None,
+) -> None:
     info = probe(path)
     video = stream(info, "video", path)
-    if (video.get("width"), video.get("height")) != (job.width, job.height):
+    expected_size = size or (job.width, job.height)
+    if (video.get("width"), video.get("height")) != expected_size:
         raise FFmpegError(f"{path} has unexpected dimensions: {video.get('width')}x{video.get('height')}")
     if video.get("codec_name") != "h264" or video.get("pix_fmt") != "yuv420p":
         raise FFmpegError(f"{path} must be H.264 yuv420p")
@@ -263,18 +289,21 @@ def build_loop(ctx: Context, stems: list[Path], *, require: bool = False) -> tup
         return {"loudness": stats}
 
     def make_preview() -> dict:
+        # The long video stays 16:9. Only the 60-second preview is vertical for Shorts.
         ctx.encode(
             [
                 *ffmpeg_base(),
                 "-i", str(visual), "-i", str(audio),
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", *audio_encoding(job),
+                "-filter_complex", short_preview_filter(job),
+                "-map", "[vshort]", "-map", "1:a:0",
+                *video_encoding(job), "-color_range", "tv",
+                *audio_encoding(job),
                 "-t", str(LOOP_SECONDS), "-movflags", "+faststart",
             ],
             preview,
         )
         if not ctx.dry_run:
-            check_video(preview, job, LOOP_SECONDS, audio=True, exact_frames=True)
+            check_video(preview, job, LOOP_SECONDS, audio=True, exact_frames=True, size=short_size(job))
         # Decode the complete preview to catch damaged streams before a long render.
         ctx.command(
             [*ffmpeg_base(), "-xerror", "-i", str(preview), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"]
@@ -312,6 +341,8 @@ def build_loop(ctx: Context, stems: list[Path], *, require: bool = False) -> tup
             "visual": ctx.fingerprints["build_loop.visual"],
             "audio": ctx.fingerprints["build_loop.audio"],
             "bitrate": job.audio_bitrate,
+            "format": "9:16",
+            "short": short_size(job),
         },
         lambda: [preview],
         make_preview,

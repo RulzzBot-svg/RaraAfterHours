@@ -144,6 +144,8 @@ class ModularRenderTests(unittest.TestCase):
                 validate_job(job)
                 run_job(job, preview=True)
                 preview = job.work_dir / "preview-60s.mp4"
+                preview_video = stream(probe(preview), "video", preview)
+                self.assertEqual((preview_video["width"], preview_video["height"]), (180, 320))
                 self.assertAlmostEqual(duration_of(probe(preview), preview, "video"), 60, places=2)
                 self.assertFalse((job.output_dir / "rain.mp4").exists())
 
@@ -157,6 +159,8 @@ class ModularRenderTests(unittest.TestCase):
                 self.assertIn("Resume: build_loop.visual already completed", output.getvalue())
                 final = job.output_dir / "rain.mp4"
                 info = probe(final)
+                final_video = stream(info, "video", final)
+                self.assertEqual((final_video["width"], final_video["height"]), (320, 180))
                 self.assertAlmostEqual(duration_of(info, final, "video"), 72, delta=0.1)
                 self.assertEqual(stream(info, "audio", final)["sample_rate"], "48000")
 
