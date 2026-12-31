@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+from collections import deque
 from pathlib import Path
 
 
@@ -45,21 +47,43 @@ def _windows_tool(name: str) -> str | None:
 
 def run(command: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
     try:
-        completed = subprocess.run(
-            command,
-            check=False,
-            text=True,
-            capture_output=capture,
-        )
+        if capture:
+            completed = subprocess.run(
+                command,
+                check=False,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+            )
+        else:
+            tail: deque[str] = deque(maxlen=30)
+            with subprocess.Popen(
+                command,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            ) as proc:
+                try:
+                    assert proc.stderr is not None
+                    for line in proc.stderr:
+                        tail.append(line.rstrip("\r\n"))
+                        sys.stderr.write(line)
+                        sys.stderr.flush()
+                    code = proc.wait()
+                except BaseException:
+                    proc.kill()
+                    proc.wait()
+                    raise
+            completed = subprocess.CompletedProcess(command, code, None, "\n".join(tail))
     except OSError as exc:
         raise FFmpegError(f"Could not start {command[0]}: {exc}") from exc
     if completed.returncode != 0:
-        detail = ""
-        if capture:
-            detail = (completed.stderr or completed.stdout or "").strip()
+        detail = "\n".join((completed.stderr or completed.stdout or "").splitlines()[-30:])
         message = f"Command failed ({completed.returncode}): {' '.join(command)}"
         if detail:
-            message = f"{message}\n{detail[-4000:]}"
+            message = f"{message}\nLast 30 lines of stderr:\n{detail}"
         raise FFmpegError(message)
     return completed
 
