@@ -12,6 +12,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("modular overnight pipeline")
     group.add_argument("--image", metavar="IMAGE", help="Create a video from this image in assets/scenes, with automatic Freesound audio")
     group.add_argument("--next", action="store_true", help="Create a video from the next unused image, with automatic Freesound audio")
+    group.add_argument("--sounds", metavar="KEYWORD", nargs="+",
+                       help='Sounds to look up on Freesound, for example --sounds "strong rain, wind, guitar"')
     group.add_argument("--new-audio", action="store_true", help="Download different automatic audio for the selected job")
     group.add_argument("--manifest", metavar="FILE", help="Render jobs from a manifest.json or batch.yaml file")
     group.add_argument("--job", action="append", metavar="ID", help="Run only this manifest job; repeat to select several")
@@ -37,6 +39,7 @@ def requested(args: argparse.Namespace) -> bool:
         args.image is not None
         or args.next
         or args.new_audio
+        or args.sounds is not None
         or args.manifest
         or is_manifest_batch(args)
         or args.job
@@ -66,7 +69,9 @@ def select_jobs(jobs, selected):
 def run_cli(args: argparse.Namespace, root: Path, passed: list[str]) -> int:
     from ambient_studio.modular.manifest import Job, Stem, apply_overrides, load_manifest
     from ambient_studio.modular.runner import run_jobs
+    from ambient_studio.modular.sounds import parse_sounds
 
+    args.sounds = parse_sounds(args.sounds)
     automatic = bool(
         args.image is not None
         or args.next
@@ -180,6 +185,10 @@ def run_prepared(args: argparse.Namespace, root: Path, jobs, *, pending: bool) -
     ]
     if args.new_audio and not any(job.auto_audio for job in jobs):
         raise ConfigError("--new-audio requires a job that downloads its audio automatically")
+    if args.sounds and not all(job.auto_audio for job in jobs):
+        raise ConfigError(
+            "Use --sounds with --image or --next. Manifest jobs that list their own audio files cannot use it."
+        )
 
     ready = []
     for job in jobs:
@@ -197,7 +206,7 @@ def run_prepared(args: argparse.Namespace, root: Path, jobs, *, pending: bool) -
                     raise ConfigError(f"{job.id}: cannot read scene image {job.scene_image}: {exc}") from exc
             if not args.dry_run:
                 auto_jobs.save_assignment(root, job, pending=pending)
-            if not auto_jobs.prepare_audio(job, root, dry_run=args.dry_run, new_audio=args.new_audio):
+            if not auto_jobs.prepare_audio(job, root, dry_run=args.dry_run, new_audio=args.new_audio, sounds=args.sounds):
                 continue
         elif not args.dry_run:
             auto_jobs.save_assignment(root, job, pending=pending)

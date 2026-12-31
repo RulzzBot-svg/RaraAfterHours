@@ -30,6 +30,7 @@ class SoundChoice:
     duration: float
     page_url: str
     preview_url: str
+    tags: tuple[str, ...] = ()
 
     def credit_line(self) -> str:
         return f'"{self.name}" by {self.username} ({self.page_url}), {self.license}'
@@ -61,18 +62,23 @@ def search_sounds(
     min_duration: float,
     max_duration: float,
     license_name: str = CC0,
+    sort: str = "rating_desc",
+    page_size: int = 15,
+    min_rating: float | None = None,
 ) -> list[SoundChoice]:
     token = require_env("FREESOUND_API_KEY")
     filters = (
         f'license:"{license_name}" '
         f"duration:[{min_duration:.1f} TO {max_duration:.1f}]"
     )
+    if min_rating is not None:
+        filters += f" avg_rating:[{min_rating:g} TO *]"
     params = {
         "query": query,
         "filter": filters,
-        "sort": "rating_desc",
-        "page_size": "15",
-        "fields": "id,name,username,license,duration,previews,url",
+        "sort": sort,
+        "page_size": str(page_size),
+        "fields": "id,name,username,license,duration,previews,url,tags",
         "token": token,
     }
     url = SEARCH_URL + "?" + urllib.parse.urlencode(params)
@@ -129,6 +135,7 @@ def _choice_from_result(item: dict) -> SoundChoice | None:
         duration=float(item.get("duration") or 0),
         page_url=str(item.get("url") or f"https://freesound.org/s/{sound_id}/"),
         preview_url=str(preview_url),
+        tags=tuple(str(tag) for tag in item.get("tags") or []),
     )
 
 

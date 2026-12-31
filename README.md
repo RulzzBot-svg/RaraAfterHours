@@ -170,6 +170,24 @@ A `batch.yaml` job can also contain only an `id` and a filename, or only an `id`
 
 If a job omits `scene_image`, it chooses the next unused image. If it omits both `rain_stems` and `texture_stem`, it downloads audio automatically.
 
+### Choose the sounds
+
+Add `--sounds` with keywords, separated by commas and inside quotes:
+
+```powershell
+python main.py --image cozy-bed-guitar.jpeg --sounds "strong rain, wind, guitar" --preview-60s
+python main.py --image cozy-bed-guitar.jpeg --hours 8
+```
+
+The tool downloads one Creative Commons 0 recording for each keyword, up to six, and prints what it chose. The full render reuses the sounds from the preview, so it does not need `--sounds` again. Any keyword works, for example `rain`, `ocean`, `chirping`, `woods`, `jazz`, or `fireplace`.
+
+- Thunder is added only if you list it. Without `--sounds`, a new video still gets rain and distant thunder.
+- Rain or ocean is the main sound when listed. Otherwise the first keyword is. The other sounds play more quietly.
+- Falling rain appears in the picture only when the sounds include rain. Other videos get a slow camera movement.
+- To change the mix, run the preview again with different keywords. Keywords you keep also keep their recordings.
+- To replace every recording but keep the same keywords, add `--new-audio`.
+- `--sounds` needs `FREESOUND_API_KEY` in `.env`.
+
 ## Modular overnight batches
 
 `batch.yaml` contains a 10-hour cabin example and a 3-hour companion. Both use the included starter assets. Replace the image and audio paths with your own artwork and sounds, such as a fireplace recording. The same structure works in `manifest.json`. Paths are relative to the manifest.

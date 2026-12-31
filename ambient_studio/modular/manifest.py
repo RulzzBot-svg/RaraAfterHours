@@ -31,6 +31,7 @@ class Stem:
     path: Path
     volume: float = 1.0
     attribution: str = ""
+    keyword: str = ""
 
 
 @dataclass
@@ -58,10 +59,14 @@ class Job:
     auto_scene: bool = False
     track_scene: bool = False
     scene_name_explicit: bool = False
+    # Sounds chosen by keyword, used instead of rain_stems and texture_stem.
+    sound_stems: list[Stem] = field(default_factory=list)
+    # Show falling rain only when the chosen sounds include rain.
+    auto_motion: bool = False
 
     @property
     def stems(self) -> list[Stem]:
-        return [*self.rain_stems, *([self.texture_stem] if self.texture_stem else [])]
+        return [*self.rain_stems, *([self.texture_stem] if self.texture_stem else []), *self.sound_stems]
 
     @property
     def work_dir(self) -> Path:

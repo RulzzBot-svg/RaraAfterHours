@@ -15,6 +15,7 @@ from ambient_studio.config import ConfigError
 from ambient_studio.envfile import load_env
 from ambient_studio.freesound import CC0, FreesoundError, download_wav, search_sounds
 from ambient_studio.modular.manifest import Job, Stem, parse_hours
+from ambient_studio.modular.sounds import find_sound, has_rain, volumes_for
 from ambient_studio.modular.state import write_json
 from ambient_studio.pipeline import IMAGE_SUFFIXES, _load_used, _save_used, _scenes_dir, list_local_scenes
 from ambient_studio.samples import SAMPLE_RAIN, SAMPLE_THUNDER, project_root_from
@@ -142,6 +143,7 @@ def create_jobs(
                 scene_name=scene.stem.replace("_", " ").replace("-", " "),
                 auto_audio=True,
                 track_scene=True,
+                auto_motion=True,
             )
         )
     return jobs
@@ -151,7 +153,27 @@ def saved_audio(job: Job) -> dict:
     return read_json(job.work_dir / "auto-audio.json")
 
 
+def saved_keywords(saved: dict) -> list[str] | None:
+    return [str(entry["keyword"]) for entry in saved.get("sounds") or []] or None
+
+
 def apply_saved(job: Job, saved: dict) -> bool:
+    keywords = saved_keywords(saved)
+    if keywords:
+        entries = saved["sounds"]
+        if not all(Path(entry["path"]).is_file() for entry in entries):
+            return False
+        job.rain_stems = []
+        job.texture_stem = None
+        job.sound_stems = [
+            Stem(Path(entry["path"]), float(entry["volume"]), str(entry.get("attribution", "")), str(entry["keyword"]))
+            for entry in entries
+        ]
+        if job.auto_motion and not has_rain(keywords):
+            job.motion_mode = "subtle_pan"
+            job.rain_overlay = None
+        return True
+
     rain = saved.get("rain")
     if not isinstance(rain, dict):
         return False
@@ -177,21 +199,88 @@ def _previous_sounds(job: Job, root: Path) -> set[int]:
         if folder.is_dir():
             for path in folder.glob("*/auto-audio.json"):
                 saved = read_json(path)
-                for key in ("rain", "texture"):
-                    entry = saved.get(key) or {}
+                for entry in (saved.get("rain") or {}, saved.get("texture") or {}, *(saved.get("sounds") or [])):
                     if entry.get("sound_id") is not None:
                         found.add(int(entry["sound_id"]))
     return found
 
 
-def prepare_audio(job: Job, root: Path, *, dry_run: bool = False, new_audio: bool = False) -> bool:
+def _prepare_keywords(
+    job: Job, root: Path, keywords: list[str], saved: dict, *, dry_run: bool, new_audio: bool
+) -> bool:
+    kept = {}
+    if not new_audio:
+        kept = {
+            entry["keyword"]: entry
+            for entry in saved.get("sounds") or []
+            if entry["keyword"] in keywords and Path(entry["path"]).is_file()
+        }
+    missing = [keyword for keyword in keywords if keyword not in kept]
+    if missing and dry_run:
+        print(f"[{job.id}] Dry run: would download from Freesound: {', '.join(missing)}.")
+        return False
+
+    choices = {}
+    if missing:
+        load_env(root)
+        if not os.environ.get("FREESOUND_API_KEY", "").strip():
+            raise ConfigError("--sounds needs FREESOUND_API_KEY in your .env file to look up sounds on Freesound")
+        settings = settings_for(root).get("freesound") or {}
+        previous = _previous_sounds(job, root)
+        chosen = {int(entry["sound_id"]) for entry in kept.values()}
+        # Match every keyword before downloading, so a bad keyword stops early.
+        for keyword in missing:
+            print(f"[{job.id}] Searching Freesound for Creative Commons 0 {keyword}...", flush=True)
+            choices[keyword] = find_sound(keyword, settings, previous=previous, chosen=chosen)
+            chosen.add(choices[keyword].sound_id)
+
+    volumes = volumes_for(keywords)
+    entries = []
+    for keyword in keywords:
+        if keyword in kept:
+            entry = {**kept[keyword], "volume": volumes[keyword]}
+        else:
+            choice = choices[keyword]
+            slug = re.sub(r"[^a-z0-9]+", "-", keyword).strip("-") or "sound"
+            destination = job.work_dir / "source-audio" / f"{slug[:40]}-{choice.sound_id}.wav"
+            if not destination.is_file():
+                download_wav(choice, destination)
+            entry = {
+                "keyword": keyword,
+                "path": str(destination.resolve()),
+                "volume": volumes[keyword],
+                "attribution": choice.credit_line(),
+                "sound_id": choice.sound_id,
+            }
+        entries.append(entry)
+        print(f"[{job.id}] {keyword}: {entry['attribution']}", flush=True)
+
+    data = {"scene_image": str(job.scene_image), "sounds": entries}
+    if not dry_run:
+        write_json(job.work_dir / "auto-audio.json", data)
+    return apply_saved(job, data)
+
+
+def prepare_audio(
+    job: Job,
+    root: Path,
+    *,
+    dry_run: bool = False,
+    new_audio: bool = False,
+    sounds: list[str] | None = None,
+) -> bool:
     """Attach saved or newly downloaded audio. Return False if a dry run has no audio yet."""
     if not job.auto_audio:
         return True
     saved = saved_audio(job)
-    if not new_audio and apply_saved(job, saved):
+    previous_keywords = saved_keywords(saved)
+    unchanged = sounds is None or sorted(sounds) == sorted(previous_keywords or [])
+    if unchanged and not new_audio and apply_saved(job, saved):
         print(f"[{job.id}] Using saved audio: " + ", ".join(s.path.name for s in job.stems), flush=True)
         return True
+    keywords = sounds or previous_keywords
+    if keywords:
+        return _prepare_keywords(job, root, keywords, saved, dry_run=dry_run, new_audio=new_audio)
 
     load_env(root)
     settings = settings_for(root).get("freesound") or {}

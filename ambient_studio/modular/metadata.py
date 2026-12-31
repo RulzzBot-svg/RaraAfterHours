@@ -5,6 +5,24 @@ from __future__ import annotations
 from pathlib import Path
 
 from ambient_studio.modular.manifest import Job
+from ambient_studio.modular.sounds import is_music, label_for
+
+
+DEFAULT_TAGS = "rain sounds, sleep, ambience, cozy rain, relaxing rain, deep sleep, cozy ambience"
+
+
+def join_names(names: list[str], last: str) -> str:
+    return f" {last} ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else "".join(names)
+
+
+def tags_for(job: Job) -> str:
+    if not job.sound_stems:
+        return DEFAULT_TAGS
+    tags = []
+    for stem in job.sound_stems:
+        tags += [label_for(stem.keyword).lower(), f"{stem.keyword} {'music' if is_music(stem.keyword) else 'sounds'}"]
+    tags += ["sleep", "ambience", "relaxing sounds", "deep sleep", "cozy ambience"]
+    return ", ".join(dict.fromkeys(tags))
 
 
 def render_metadata(job: Job) -> str:
@@ -25,6 +43,11 @@ def render_metadata(job: Job) -> str:
         else:
             sounds.append("Gentle Ambience")
     sound_text = " & ".join(sounds)
+    sound_phrase = sound_text.lower()
+    if job.sound_stems:
+        names = list(dict.fromkeys(label_for(stem.keyword) for stem in job.sound_stems))
+        sound_text = join_names(names, "&")
+        sound_phrase = join_names(names, "and").lower()
 
     titles = []
     if job.duration_hours >= 8:
@@ -38,7 +61,7 @@ def render_metadata(job: Job) -> str:
     titles = [title[:100] for title in titles]
 
     description = job.description.strip() or (
-        f"Settle into {scene} with {sound_text.lower()}. "
+        f"Settle into {scene} with {sound_phrase}. "
         "A quiet place to rest, read, study, or fall asleep."
     )
     credits = []
@@ -74,7 +97,7 @@ def render_metadata(job: Job) -> str:
         "#CozyAmbience #SleepSounds #RelaxingSounds",
         "",
         "TAGS",
-        "rain sounds, sleep, ambience, cozy rain, relaxing rain, deep sleep, cozy ambience",
+        tags_for(job),
         "",
     ]
     return "\n".join(lines)
